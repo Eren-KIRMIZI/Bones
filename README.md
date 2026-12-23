@@ -42,8 +42,8 @@ flowchart LR
 - **Uçuş ve Kontrol:** `ARM / DISARM`, `KALKIŞ`, `İNİŞ`, `EVE DÖN`, `ACİL DUR`, `+Z/Space` ile otomatik kalkış, PID irtifa tutma, **dinamik rüzgar telafisi** ve **%20 düşük bataryada otomatik EVE DÖN**.
 - **Akıllı Navigasyon:** **A\*** global rota planlama + **360° Lidar** destekli anlık engel kaçınma (haritada tanımsız/hareketli engeller dahil).
 - **Hava Haritası ve Otomatik Mod:** Sol tık ile nokta ekleme, **sürükleyip taşıma**, sağ tık ile silme; çoklu tur (`0 = ∞`) ve kalıcı rota kaydı (`~/.local/share/bones/routes.json`).
-- **Kamera ve Sensörler:** Canlı FPV / hareketli Gimbal (`-30°..+60°` eğim) görüntüsü, **OpenCV `OBS-01` algılama**, tek tuşla **`OBS-01 Takip Et` (Visual Servoing)**, fotoğraf kaydı (`~/.local/share/bones/snapshots/`), 360° Lidar, IMU, GPS, barometre ve pusula.
-- **Grafikler, Rapor ve Uyarılar:** Canlı irtifa, yer hızı, batarya ve ortalama motor RPM grafikleri, kalıcı görev geçmişi, **CSV / JSON** dışa aktarma, **HTML görev raporu** (SVG irtifa eğrisi ve son kamera kareleriyle `~/.local/share/bones/reports/`) ve isteğe bağlı sesli uyarılar.
+- **Kamera ve Sensörler:** Canlı FPV / hareketli Gimbal (`-30°..+60°` eğim + **`Oto-Kadraj`**) görüntüsü, modüler **OpenCV çoklu nesne algılama** (`OBS-01`, `PAD-H`, `MARK` — [vision.py](src/bones_sim/bones_sim/vision.py)), tek tuşla **`OBS-01 Takip Et` (Visual Servoing)**, fotoğraf kaydı (`~/.local/share/bones/snapshots/`), 360° Lidar, IMU, GPS, barometre ve pusula.
+- **Grafikler, Rapor ve Uyarılar:** Canlı irtifa, yer hızı, batarya ve ortalama motor RPM grafikleri, kalıcı görev geçmişi, **CSV / JSON** dışa aktarma, **gelişmiş HTML görev raporu** (SVG irtifa ve rüzgar profilleri, harita uçuş izi, 4 motor RPM dengesi ve son kamera kareleriyle `~/.local/share/bones/reports/`) ve isteğe bağlı sesli uyarılar.
 
 ---
 
@@ -60,10 +60,10 @@ flowchart LR
 ### Otomatik Testler
 
 ```bash
-# Hızlı A* birim testi (CI ile aynı)
-python3 scripts/test_integration.py
+# Birim testler (CI ile aynı: A*, OpenCV çoklu nesne algılama, config)
+pytest -v tests/test_core.py
 
-# Uçtan uca canlı Gazebo + Lidar + Rüzgar + Gimbal + FPV testi
+# Uçtan uca canlı Gazebo + Lidar + Rüzgar + Çoklu Tur + FPV testi
 python3 scripts/test_integration.py --live
 ```
 

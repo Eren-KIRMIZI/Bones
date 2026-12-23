@@ -79,6 +79,7 @@ from std_msgs.msg import Float64, String
 
 from bones_sim import config
 from bones_sim.path_planner import plan_path
+from bones_sim.vision import Detection, detect_landmarks
 
 
 ROUTES_PATH = Path.home() / ".local" / "share" / "bones" / "routes.json"
@@ -901,58 +902,35 @@ class CameraHudWidget(QWidget):
         self._cam_label = "FPV (BURUN)"
         self.detect_enabled = True
         self.tracking_active = False
-        self._det_box: tuple[int, int, int, int, float] | None = None  # x, y, w, h, conf (norm frame coords)
+        self._detections: list[Detection] = []
+        self._det_box: tuple[int, int, int, int, float] | None = None  # Primary OBS-01 box for IBVS
         self._frame_size = (480, 270)
 
-    def _run_obs_detector(self, qimg: QImage) -> tuple[int, int, int, int, float] | None:
-        """Detect the concentric crimson/teal/gold OBS-01 optical checkpoint board via OpenCV."""
+    def _run_detector(self, qimg: QImage) -> tuple[list[Detection], tuple[int, int, int, int, float] | None]:
+        """Run modular OpenCV multi-landmark detector (OBS-01, PAD-H, MARK)."""
         try:
             rgb_img = qimg.convertToFormat(QImage.Format_RGB888)
             w, h = rgb_img.width(), rgb_img.height()
             if w < 32 or h < 32:
-                return None
+                return [], None
             self._frame_size = (w, h)
             ptr = rgb_img.constBits()
             arr = np.frombuffer(ptr, dtype=np.uint8, count=rgb_img.sizeInBytes()).reshape((h, rgb_img.bytesPerLine()))
             rgb = arr[:, : w * 3].reshape((h, w, 3))
-            hsv = cv2.cvtColor(rgb, cv2.COLOR_RGB2HSV)
-
-            # Crimson rings (hue wraps around 0/180)
-            m1 = cv2.inRange(hsv, np.array([0, 95, 65]), np.array([12, 255, 255]))
-            m2 = cv2.inRange(hsv, np.array([166, 95, 65]), np.array([180, 255, 255]))
-            red_mask = cv2.bitwise_or(m1, m2)
-            # Subtle white board + teal/gold inner rings support check
-            teal_mask = cv2.inRange(hsv, np.array([68, 55, 45]), np.array([105, 255, 255]))
-            kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
-            red_mask = cv2.morphologyEx(red_mask, cv2.MORPH_CLOSE, kernel)
-
-            contours, _ = cv2.findContours(red_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-            best = None
-            best_score = 0.0
-            for c in contours:
-                area = cv2.contourArea(c)
-                if area < 260 or area > (w * h * 0.65):
-                    continue
-                x, y, bw, bh = cv2.boundingRect(c)
-                aspect = bw / max(1.0, float(bh))
-                if aspect < 0.55 or aspect > 1.75:
-                    continue
-                roi_teal = cv2.countNonZero(teal_mask[y : y + bh, x : x + bw]) / max(1.0, float(bw * bh))
-                if roi_teal < 0.03:
-                    continue
-                fill_ratio = area / max(1.0, float(bw * bh))
-                score = min(0.99, 0.45 + 0.30 * min(1.0, roi_teal * 4.0) + 0.24 * fill_ratio)
-                if score > best_score:
-                    best_score = score
-                    best = (x, y, bw, bh, score)
-            return best
+            dets = detect_landmarks(rgb)
+            obs = next((d for d in dets if d.label == "OBS-01"), None)
+            obs_box = (obs.x, obs.y, obs.w, obs.h, obs.conf) if obs is not None else None
+            return dets, obs_box
         except Exception:
-            return None
+            return [], None
 
     def set_frame(self, qimg: QImage) -> None:
         self._last_qimg = qimg
         self._pixmap = QPixmap.fromImage(qimg)
-        self._det_box = self._run_obs_detector(qimg) if self.detect_enabled else None
+        if self.detect_enabled:
+            self._detections, self._det_box = self._run_detector(qimg)
+        else:
+            self._detections, self._det_box = [], None
         self.update()
 
     def save_snapshot(self) -> Path | None:
@@ -966,6 +944,7 @@ class CameraHudWidget(QWidget):
     def set_camera_label(self, label: str) -> None:
         self._cam_label = label
         self._pixmap = None
+        self._detections = []
         self._det_box = None
         self.update()
 
@@ -992,31 +971,38 @@ class CameraHudWidget(QWidget):
             p.setFont(QFont("Noto Sans", 9.5))
             p.drawText(r, Qt.AlignCenter, f"{self._cam_label} görüntüsü bekleniyor...\n(Gazebo simülasyonu bağlı olduğunda otomatik başlar)")
 
-        # OpenCV OBS-01 Optical Checkpoint lock overlay
-        if self.detect_enabled and self._det_box is not None and draw_rect is not None:
-            bx, by, bw, bh, conf = self._det_box
+        # OpenCV multi-landmark overlay (OBS-01, PAD-H, MARK)
+        if self.detect_enabled and self._detections and draw_rect is not None:
             fw, fh = self._frame_size
             sx = draw_rect.width() / max(1.0, float(fw))
             sy = draw_rect.height() / max(1.0, float(fh))
-            rx = draw_rect.left() + bx * sx
-            ry = draw_rect.top() + by * sy
-            rw = bw * sx
-            rh = bh * sy
-            p.setBrush(Qt.NoBrush)
-            col = QColor("#f5b942") if self.tracking_active else QColor("#4ee0a6")
-            p.setPen(QPen(col, 2.2))
-            p.drawRect(QRectF(rx, ry, rw, rh))
-            if self.tracking_active:
-                # Draw lock vector from camera center to target center
-                p.setPen(QPen(QColor(245, 185, 66, 190), 1.3, Qt.DashLine))
-                p.drawLine(QPointF(self.width() / 2.0, self.height() / 2.0), QPointF(rx + rw / 2.0, ry + rh / 2.0))
-            tag = "TAKİP AKTİF" if self.tracking_active else "ALGILANDI"
-            lbl = f"OBS-01 {tag} · %{int(round(conf * 100))}"
-            bg = QColor(42, 30, 10, 225) if self.tracking_active else QColor(14, 34, 26, 220)
-            p.fillRect(QRectF(rx, max(draw_rect.top(), ry - 16), 166, 15), bg)
-            p.setPen(QColor("#ffe6a8") if self.tracking_active else QColor("#b8ffdf"))
-            p.setFont(QFont("DejaVu Sans Mono", 6.9, QFont.Bold))
-            p.drawText(QRectF(rx + 4, max(draw_rect.top(), ry - 16), 160, 15), Qt.AlignVCenter | Qt.AlignLeft, lbl)
+            palette = {
+                "OBS-01": (QColor("#4ee0a6"), QColor(14, 34, 26, 220), QColor("#b8ffdf")),
+                "PAD-H": (QColor("#e8c456"), QColor(42, 34, 12, 215), QColor("#fff0b5")),
+                "MARK": (QColor("#62b8ea"), QColor(12, 28, 42, 215), QColor("#c8ebff")),
+            }
+            for det in self._detections:
+                rx = draw_rect.left() + det.x * sx
+                ry = draw_rect.top() + det.y * sy
+                rw = det.w * sx
+                rh = det.h * sy
+                is_obs_track = self.tracking_active and det.label == "OBS-01"
+                col, bg, fg = palette.get(det.label, palette["MARK"])
+                if is_obs_track:
+                    col, bg, fg = QColor("#f5b942"), QColor(42, 30, 10, 225), QColor("#ffe6a8")
+                p.setBrush(Qt.NoBrush)
+                p.setPen(QPen(col, 2.2 if is_obs_track else 1.7))
+                p.drawRect(QRectF(rx, ry, rw, rh))
+                if is_obs_track:
+                    p.setPen(QPen(QColor(245, 185, 66, 190), 1.3, Qt.DashLine))
+                    p.drawLine(QPointF(self.width() / 2.0, self.height() / 2.0), QPointF(rx + rw / 2.0, ry + rh / 2.0))
+                tag = "TAKİP" if is_obs_track else "TESPİT"
+                lbl = f"{det.label} {tag} · %{int(round(det.conf * 100))}"
+                bw_lbl = max(112, len(lbl) * 6 + 10)
+                p.fillRect(QRectF(rx, max(draw_rect.top(), ry - 15), bw_lbl, 14), bg)
+                p.setPen(fg)
+                p.setFont(QFont("DejaVu Sans Mono", 6.8, QFont.Bold))
+                p.drawText(QRectF(rx + 4, max(draw_rect.top(), ry - 15), bw_lbl - 6, 14), Qt.AlignVCenter | Qt.AlignLeft, lbl)
 
         # Subtle aviation crosshair overlay
         cx, cy = self.width() / 2.0, self.height() / 2.0
@@ -1476,8 +1462,9 @@ class BonesDesktopWindow(QMainWindow):
         self.cmb_cam.setFocusPolicy(Qt.NoFocus)
         self.cmb_cam.currentIndexChanged.connect(self._on_cam_changed)
         top.addWidget(self.cmb_cam, 1)
-        self.chk_detect = QCheckBox("OBS-01 Algılama")
+        self.chk_detect = QCheckBox("Nesne Algılama")
         self.chk_detect.setChecked(True)
+        self.chk_detect.setToolTip("OpenCV ile OBS-01, PAD-H ve MARK referanslarını tespit eder")
         self.chk_detect.toggled.connect(lambda c: setattr(self.cam_hud, "detect_enabled", c))
         top.addWidget(self.chk_detect)
         self.btn_track_obs = QPushButton("OBS-01 Takip Et")
@@ -1507,9 +1494,13 @@ class BonesDesktopWindow(QMainWindow):
         btn_gmb_reset.setStyleSheet("padding: 1px 4px;")
         btn_gmb_reset.setFocusPolicy(Qt.NoFocus)
         btn_gmb_reset.clicked.connect(lambda: self.sld_gimbal.setValue(0))
+        self.chk_gimbal_auto = QCheckBox("Oto-Kadraj")
+        self.chk_gimbal_auto.setFocusPolicy(Qt.NoFocus)
+        self.chk_gimbal_auto.setToolTip("Gimbal kamerasında tespit edilen nesneyi dikeyde ortalar")
         gmb_row.addWidget(self.sld_gimbal, 1)
         gmb_row.addWidget(self.lbl_gimbal)
         gmb_row.addWidget(btn_gmb_reset)
+        gmb_row.addWidget(self.chk_gimbal_auto)
         lay.addLayout(gmb_row)
 
         self.cam_hud = CameraHudWidget()
@@ -1568,6 +1559,18 @@ class BonesDesktopWindow(QMainWindow):
 
     def _update_camera_frame(self, qimg: QImage) -> None:
         self.cam_hud.set_frame(qimg)
+        # Optional gimbal auto-framing on detected landmark (OBS-01 > PAD-H > MARK)
+        if getattr(self, "chk_gimbal_auto", None) and self.chk_gimbal_auto.isChecked() and self.cam_hud._detections:
+            det = self.cam_hud._detections[0]
+            _, fh = self.cam_hud._frame_size
+            _, cy_px = det.center_px
+            ey = (cy_px / max(1.0, float(fh))) - 0.50
+            if abs(ey) > 0.06:
+                step_deg = int(round(max(-4.0, min(4.0, ey * 14.0))))
+                if step_deg != 0:
+                    new_deg = max(-30, min(60, self.sld_gimbal.value() + step_deg))
+                    self.sld_gimbal.setValue(new_deg)
+
         if not getattr(self, "btn_track_obs", None) or not self.btn_track_obs.isChecked():
             return
         # Image-Based Visual Servoing (safe observation standoff ~3.5 m)
@@ -1697,15 +1700,53 @@ class BonesDesktopWindow(QMainWindow):
         avoid_cnt = sum(1 for r in rows if r.get("avoid"))
 
         # Inline SVG altitude curve
-        svg_pts = ""
-        if len(rows) > 1:
-            amax = max(5.0, max_alt * 1.15)
-            coords = []
-            for i, r in enumerate(rows):
-                x = 10 + (i / max(1, len(rows) - 1)) * 580
-                y = 110 - (float(r.get("alt_agl", 0)) / amax) * 95
-                coords.append(f"{x:.1f},{y:.1f}")
-            svg_pts = " ".join(coords)
+        def _svg_poly(vals: list[float], ymin: float, ymax: float) -> str:
+            if len(vals) < 2:
+                return ""
+            span = max(0.5, ymax - ymin)
+            return " ".join(
+                f"{10 + (i / max(1, len(vals) - 1)) * 580:.1f},{108 - ((v - ymin) / span) * 94:.1f}"
+                for i, v in enumerate(vals)
+            )
+
+        alt_vals = [float(r.get("alt_agl", 0.0)) for r in rows]
+        wind_vals = [float(r.get("wind", 0.0)) for r in rows]
+        max_wind = max(wind_vals, default=0.0)
+        svg_pts = _svg_poly(alt_vals, 0.0, max(5.0, max_alt * 1.15))
+        wind_pts = _svg_poly(wind_vals, 0.0, max(3.5, max_wind * 1.25))
+
+        # Inline SVG flight path map (courtyard + PAD-01/02 + OBS-01 + trail + avoidance points)
+        def _mxy(wx: float, wy: float) -> tuple[float, float]:
+            return (15.0 + ((wx + 36.0) / 72.0) * 570.0, 205.0 - ((wy + 24.0) / 56.0) * 190.0)
+
+        c0x, c0y = _mxy(-32, 29)
+        c1x, c1y = _mxy(31, -18)
+        p1x, p1y = _mxy(0, 0)
+        p2x, p2y = _mxy(14.5, -9.5)
+        ox, oy = _mxy(18.5, 2.5)
+        trail_pts = " ".join(f"{_mxy(float(r.get('x', 0)), float(r.get('y', 0)))[0]:.1f},{_mxy(float(r.get('x', 0)), float(r.get('y', 0)))[1]:.1f}" for r in rows)
+        avoid_dots = "".join(
+            f"<circle cx='{_mxy(float(r.get('x', 0)), float(r.get('y', 0)))[0]:.1f}' cy='{_mxy(float(r.get('x', 0)), float(r.get('y', 0)))[1]:.1f}' r='3.5' fill='#e05650'/>"
+            for r in rows if r.get("avoid")
+        )
+        map_svg = (
+            f"<rect x='{c0x:.1f}' y='{c0y:.1f}' width='{c1x-c0x:.1f}' height='{c1y-c0y:.1f}' fill='#3b352c' stroke='#665d4e'/>"
+            f"<circle cx='{p1x:.1f}' cy='{p1y:.1f}' r='9' fill='none' stroke='#d4af4f' stroke-width='2'/>"
+            f"<text x='{p1x:.1f}' y='{p1y+4:.1f}' fill='#f0e5c0' font-size='9' text-anchor='middle'>H1</text>"
+            f"<circle cx='{p2x:.1f}' cy='{p2y:.1f}' r='9' fill='none' stroke='#d4af4f' stroke-width='2'/>"
+            f"<text x='{p2x:.1f}' y='{p2y+4:.1f}' fill='#f0e5c0' font-size='9' text-anchor='middle'>H2</text>"
+            f"<rect x='{ox-4:.1f}' y='{oy-8:.1f}' width='8' height='16' fill='#d9534f'/>"
+            f"<polyline fill='none' stroke='#5ad1ea' stroke-width='2.2' points='{trail_pts}'/>{avoid_dots}"
+        )
+
+        # Motor RPM balance readout across all 4 motors
+        cur_rpms = [float(x) for x in (self.telemetry.get("motors_rpm") or [0, 0, 0, 0])[:4]]
+        rpm_avg = sum(cur_rpms) / max(1, len(cur_rpms))
+        rpm_spread = (max(cur_rpms) - min(cur_rpms)) if cur_rpms else 0.0
+        rpm_bars = "".join(
+            f"<div class='mbar'><span>M{i+1}</span><div class='track'><div style='width:{min(100, int(r/90))}%'></div></div><b>{int(r)}</b></div>"
+            for i, r in enumerate(cur_rpms)
+        )
 
         hist = (self.telemetry.get("mission") or {}).get("history", []) or []
         hist_rows = "".join(
@@ -1729,7 +1770,7 @@ class BonesDesktopWindow(QMainWindow):
         doc = f"""<!doctype html><html lang='tr'><head><meta charset='utf-8'/>
 <title>Bones Görev Raporu — {stamp}</title>
 <style>
-body{{background:#1c1e21;color:#dde2e8;font-family:'Noto Sans',Arial,sans-serif;max-width:860px;margin:24px auto;padding:0 18px}}
+body{{background:#1c1e21;color:#dde2e8;font-family:'Noto Sans',Arial,sans-serif;max-width:880px;margin:24px auto;padding:0 18px}}
 h1,h2{{border-bottom:1px solid #3c424a;padding-bottom:6px;color:#f0f3f6}}
 .grid{{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:14px 0}}
 .card{{background:#25282c;border:1px solid #3c424a;border-radius:4px;padding:10px 12px}}
@@ -1739,6 +1780,10 @@ table{{width:100%;border-collapse:collapse;background:#25282c;border:1px solid #
 th,td{{padding:7px 9px;border-bottom:1px solid #32373e;text-align:left;font-size:13px}}
 th{{background:#2d3137}}
 svg{{width:100%;background:#16181a;border:1px solid #3c424a;border-radius:4px}}
+.two{{display:grid;grid-template-columns:1fr 1fr;gap:12px}}
+.mbar{{display:grid;grid-template-columns:30px 1fr 52px;gap:8px;align-items:center;margin:6px 0;font-size:12px}}
+.track{{background:#16181a;border:1px solid #3c424a;height:12px;border-radius:2px}}
+.track div{{background:#4f8fb8;height:100%}}
 .snaps{{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}}
 figure{{margin:0;background:#25282c;border:1px solid #3c424a;padding:6px;border-radius:4px}}
 img{{width:100%;border-radius:2px}}figcaption{{font-size:11px;color:#9ea6b0;margin-top:4px}}
@@ -1748,11 +1793,17 @@ img{{width:100%;border-radius:2px}}figcaption{{font-size:11px;color:#9ea6b0;marg
 <div class='grid'>
   <div class='card'><span>Maks. İrtifa</span><strong>{max_alt:.1f} m</strong></div>
   <div class='card'><span>Maks. Yer Hızı</span><strong>{max_spd:.1f} m/sn</strong></div>
-  <div class='card'><span>Min. Batarya</span><strong>%{min_bat:.0f}</strong></div>
-  <div class='card'><span>Engel Kaçınma</span><strong>{avoid_cnt} olay</strong></div>
+  <div class='card'><span>Maks. Rüzgar</span><strong>{max_wind:.1f} m/sn</strong></div>
+  <div class='card'><span>Min. Batarya / Kaçınma</span><strong>%{min_bat:.0f} · {avoid_cnt}</strong></div>
 </div>
-<h2>İrtifa Profili (AGL)</h2>
-<svg viewBox='0 0 600 120'><polyline fill='none' stroke='#5fa8dc' stroke-width='2' points='{svg_pts}'/></svg>
+<div class='two'>
+  <div><h2>İrtifa Profili (AGL)</h2><svg viewBox='0 0 600 120'><polyline fill='none' stroke='#5fa8dc' stroke-width='2' points='{svg_pts}'/></svg></div>
+  <div><h2>Rüzgar Profili (m/sn)</h2><svg viewBox='0 0 600 120'><polyline fill='none' stroke='#e0a645' stroke-width='2' points='{wind_pts}'/></svg></div>
+</div>
+<h2>Harita Uçuş İzi (Kale Vadisi)</h2>
+<svg viewBox='0 0 600 220'>{map_svg}</svg>
+<h2>Motor RPM Dengesi (Ort. {rpm_avg:.0f} RPM · Fark: {rpm_spread:.0f} RPM)</h2>
+<div class='card'>{rpm_bars}</div>
 <h2>Görev Geçmişi</h2>
 <table><thead><tr><th>Görev</th><th>Durum</th><th>Süre</th><th>Nokta</th><th>İşaret</th></tr></thead><tbody>{hist_rows}</tbody></table>
 {snaps_html}
@@ -2076,6 +2127,7 @@ img{{width:100%;border-radius:2px}}figcaption{{font-size:11px;color:#9ea6b0;marg
                     "yaw_deg": att.get("yaw_deg", 0.0),
                     "bat_pct": bat_info.get("pct", 100.0),
                     "bat_v": bat_info.get("voltage", 25.2),
+                    "wind": wnd.get("speed", 0.0),
                     "avg_rpm": round(avg_rpm, 0),
                     "obs_dist": obs_d,
                     "avoid": avoid_on,

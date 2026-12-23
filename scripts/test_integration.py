@@ -105,6 +105,40 @@ def test_live_gazebo_stack() -> None:
         assert latest[0].get("mode") in ("LANDING", "DISARMED")
         print(f"[PASS] Landing mode engaged ({latest[0].get('mode')})")
 
+        # Dynamic/unmapped Lidar obstacle injection test
+        scan_pub = node.create_publisher(LaserScan, "/bones/scan", qos_profile_sensor_data)
+        fake = LaserScan()
+        fake.angle_min = -math.pi
+        fake.angle_max = math.pi
+        fake.angle_increment = (2.0 * math.pi) / 36.0
+        fake.range_min = 0.85
+        fake.range_max = 28.0
+        fake.ranges = [20.0] * 36
+        fake.ranges[18] = 1.6  # Close obstacle straight ahead!
+        m2 = String(); m2.data = json.dumps({"action": "TAKEOFF", "alt": 3.0}); cmd_pub.publish(m2)
+        pump(2.4, lambda: scan_pub.publish(fake))
+        # Verify flight_controller fused Lidar obstacle info cleanly
+        sens = latest[0].get("sensors") or {}
+        assert sens.get("lidar_active"), "Lidar telemetry should be active"
+        print(f"[PASS] Dynamic Lidar fusion | min={sens.get('lidar_min_dist')} m | nearest={sens.get('obstacle_name')}")
+
+        # Multi-lap route command validation (loops=2)
+        ms_seen = [{}]
+        node.create_subscription(String, "/bones/mission_state", lambda msg: ms_seen.__setitem__(0, json.loads(msg.data)), 10)
+        mpub = node.create_publisher(String, "/bones/mission_cmd", 10)
+        mm = String()
+        mm.data = json.dumps({
+            "action": "START", "name": "CI_LOOP", "loops": 2, "dwell_sec": 1.5,
+            "auto_mark": True, "auto_rth": True,
+            "waypoints": [{"id": "WP-1", "x": 4.0, "y": 0.0, "z": 3.2, "mark": True}],
+        })
+        mpub.publish(mm)
+        pump(1.4)
+        assert ms_seen[0].get("loops_target") == 2, f"Expected loops_target=2, got {ms_seen[0]}"
+        ma = String(); ma.data = json.dumps({"action": "ABORT"}); mpub.publish(ma)
+        pump(0.6)
+        print("[PASS] Multi-lap mission loops=2 verified & aborted cleanly")
+
         node.destroy_node()
         rclpy.shutdown()
     finally:
