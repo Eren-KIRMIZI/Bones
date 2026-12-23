@@ -139,6 +139,23 @@ def test_live_gazebo_stack() -> None:
         pump(0.6)
         print("[PASS] Multi-lap mission loops=2 verified & aborted cleanly")
 
+        # Low-battery (<=20%) automatic RTH failsafe test while airborne
+        alerts = []
+        node.create_subscription(String, "/bones/alerts", lambda msg: alerts.append(json.loads(msg.data)), 20)
+        mt = String(); mt.data = json.dumps({"action": "TAKEOFF", "alt": 3.2}); cmd_pub.publish(mt)
+        pump(2.8)
+        x_before = float(latest[0]["position"]["x"])
+        mb = String(); mb.data = json.dumps({"action": "SET_BATTERY", "pct": 18.0}); cmd_pub.publish(mb)
+        pump(1.4)
+        assert latest[0].get("mode") in ("RTH", "LANDING"), f"Expected auto-RTH on 18% battery, got {latest[0].get('mode')}"
+        low_bat_alert = any(a.get("level") == "KRİTİK" and "batarya" in str(a.get("message", "")).lower() for a in alerts)
+        assert low_bat_alert, f"Expected KRİTİK low-battery alert, got {alerts}"
+        # Restore battery back to full cleanly
+        mr = String(); mr.data = json.dumps({"action": "SET_BATTERY", "pct": 100.0}); cmd_pub.publish(mr)
+        pump(0.6)
+        x_after = float(latest[0]["position"]["x"])
+        print(f"[PASS] Low-battery failsafe | 18% -> mode={latest[0].get('mode')} | KRİTİK alert OK | x={x_before:.2f}->{x_after:.2f} m")
+
         node.destroy_node()
         rclpy.shutdown()
     finally:

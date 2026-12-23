@@ -309,6 +309,12 @@ class BonesFlightController(Node):
             if self.mode == "EMERGENCY_STOP":
                 self.mode = "DISARMED"
                 self._emit_alert("BİLGİ", "Acil durum sıfırlandı")
+        elif action == "SET_BATTERY":
+            pct = _clamp(float(data.get("pct", self.battery_pct)), 0.0, 100.0)
+            self.battery_pct = pct
+            if pct > config.LOW_BATTERY_RTH_PCT + 5.0:
+                self._low_bat_triggered = False
+            self._emit_alert("BİLGİ", f"Batarya simülasyon değeri ayarlandı: %{pct:.0f}")
         elif action == "GOTO":
             if not self.armed:
                 self.armed = True
