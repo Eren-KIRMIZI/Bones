@@ -6,6 +6,10 @@ A multi-layer robotics simulation project built on **ROS 2 Lyrical**, **Gazebo S
 
 ---
 
+## Live Demo
+
+![Bones Live Flight & Visual Servoing Demo](docs/bones_demo.gif)
+
 ## Screenshots
 
 | Ana Kontrol & A* Rota Planlayıcı | Canlı FPV · OpenCV OBS-01 & 360° Lidar | Canlı Grafikler & Görev Geçmişi |
@@ -83,10 +87,10 @@ Independent visual-only Gazebo entities paired with GCS camera shake, lens flash
 ```
 
 ### Masaüstü Kontrol Paneli
-- **Hava Haritası:** Gerçek Gazebo üstten görünümü üzerinde sol tık ile sarı elmas rota noktaları ekleyin; sağ tık ile son noktayı silin.
-- **Manuel Uçuş:** Basılı tutulabilen **W / A / S / D**, **Q / E**, **+Z / -Z** butonları **veya** klavye (`WASD`/Ok tuşları, `Q`/`E`, `Space`/`Shift`).
-- **Rotalar ve Oto:** Özel rotaları kaydedin/yükleyin (`~/.local/share/bones/routes.json`), modu seçin ve **Otomatik Modu Başlat**'a basın.
-- **Kamera ve Sensörler:** Canlı FPV (burun) / Gimbal kamera görüntüsü, **OpenCV `OBS-01` algılama**, fotoğraf kaydı, 360° **Lidar** (`gpu_lidar`), IMU, GPS, barometre, pusula ve en yakın engel mesafesi / kaçınma durumu.
+- **Hava Haritası:** Gerçek Gazebo üstten görünümü üzerinde sol tık ile sarı elmas rota noktaları ekleyin, **sürükleyip taşıyın** (A* rota anında güncellenir) veya sağ tık ile silin.
+- **Manuel Uçuş:** Basılı tutulabilen **W / A / S / D**, **Q / E**, **+Z / -Z** butonları **veya** klavye (`WASD`/Ok tuşları, `Q`/`E`, `Space`/`Shift`). Dinamik rüzgar telafisi (`WindEffects` + integral XY tutma) ve **%20 düşük bataryada otomatik EVE DÖN** aktiftir.
+- **Rotalar ve Oto:** Özel rotaları kaydedin/yükleyin (`~/.local/share/bones/routes.json`), çoklu tur (`0 = ∞`) seçin ve **Otomatik Modu Başlat**'a basın.
+- **Kamera ve Sensörler:** Canlı FPV (burun) / Gimbal kamera görüntüsü, **OpenCV `OBS-01` algılama**, tek tuşla **`OBS-01 Takip Et` (Visual Servoing)**, fotoğraf kaydı, 360° **Lidar** (`gpu_lidar`), IMU, GPS, barometre, pusula ve en yakın engel mesafesi / kaçınma durumu.
 - **Grafikler ve Geçmiş:** Canlı irtifa, yer hızı, batarya ve ortalama motor RPM grafikleri, **CSV / JSON** dışa aktarma (`~/.local/share/bones/exports/`) ve kalıcı görev geçmişi tablosu (`~/.local/share/bones/mission_history.json`).
 - **Otomatik Test:** `python3 scripts/test_integration.py --live` ile A* rota planlama, 360° Lidar, FPV kamera ve canlı uçuş/irtifa tutma doğrulaması.
 

@@ -453,7 +453,8 @@ class AerialMiniMapWidget(QWidget):
         self.default_alt = 4.2
         self.stay_safe = True
         self.hover_world: tuple[float, float] | None = None
-        self.setToolTip("Sol tık: rota noktası ekle · Sağ tık: son noktayı sil")
+        self._drag_idx: int | None = None
+        self.setToolTip("Sol tık: nokta ekle · Sürükle: taşı · Sağ tık: noktayı sil / geri al")
 
         self._map_pixmap: QPixmap | None = None
         map_path = UI_ASSETS_DIR / "citadel_map.png"
@@ -488,23 +489,62 @@ class AerialMiniMapWidget(QWidget):
             wy = max(-18.0, min(28.0, wy))
         return round(wx, 1), round(wy, 1)
 
+    def _find_wp_at(self, px: float, py: float, radius: float = 12.0) -> int | None:
+        best_i = None
+        best_d = radius
+        for i, wp in enumerate(self.waypoints):
+            pt = self._to_px(float(wp["x"]), float(wp["y"]))
+            d = math.hypot(px - pt.x(), py - pt.y())
+            if d <= best_d:
+                best_d = d
+                best_i = i
+        return best_i
+
     def mouseMoveEvent(self, event) -> None:
-        self.hover_world = self._to_world(event.position().x(), event.position().y())
+        px, py = event.position().x(), event.position().y()
+        self.hover_world = self._to_world(px, py)
+        if self._drag_idx is not None and 0 <= self._drag_idx < len(self.waypoints):
+            wx, wy = self.hover_world
+            self.waypoints[self._drag_idx]["x"] = wx
+            self.waypoints[self._drag_idx]["y"] = wy
+            self.route_changed.emit()
+            self.setCursor(Qt.ClosedHandCursor)
+        else:
+            hit = self._find_wp_at(px, py)
+            self.setCursor(Qt.OpenHandCursor if hit is not None else Qt.CrossCursor)
         self.update()
+
+    def mouseReleaseEvent(self, event) -> None:
+        if event.button() == Qt.LeftButton and self._drag_idx is not None:
+            self._drag_idx = None
+            self.setCursor(Qt.OpenHandCursor)
+            self.route_changed.emit()
+            self.update()
 
     def leaveEvent(self, event) -> None:
         self.hover_world = None
+        self._drag_idx = None
         self.update()
 
     def mousePressEvent(self, event) -> None:
+        px, py = event.position().x(), event.position().y()
+        hit = self._find_wp_at(px, py)
         if event.button() == Qt.LeftButton:
-            wx, wy = self._to_world(event.position().x(), event.position().y())
+            if hit is not None:
+                self._drag_idx = hit
+                self.setCursor(Qt.ClosedHandCursor)
+                return
+            wx, wy = self._to_world(px, py)
             wp_id = f"WP-{len(self.waypoints) + 1:02d}"
             self.waypoints.append({"id": wp_id, "x": wx, "y": wy, "z": self.default_alt, "mark": True})
             self.route_changed.emit()
             self.update()
         elif event.button() == Qt.RightButton:
-            if self.waypoints:
+            if hit is not None:
+                self.waypoints.pop(hit)
+                self.route_changed.emit()
+                self.update()
+            elif self.waypoints:
                 self.waypoints.pop()
                 self.route_changed.emit()
                 self.update()
@@ -851,6 +891,7 @@ class CameraHudWidget(QWidget):
         self._telemetry: dict = {}
         self._cam_label = "FPV (BURUN)"
         self.detect_enabled = True
+        self.tracking_active = False
         self._det_box: tuple[int, int, int, int, float] | None = None  # x, y, w, h, conf (norm frame coords)
         self._frame_size = (480, 270)
 
@@ -953,13 +994,20 @@ class CameraHudWidget(QWidget):
             rw = bw * sx
             rh = bh * sy
             p.setBrush(Qt.NoBrush)
-            p.setPen(QPen(QColor("#4ee0a6"), 2.0))
+            col = QColor("#f5b942") if self.tracking_active else QColor("#4ee0a6")
+            p.setPen(QPen(col, 2.2))
             p.drawRect(QRectF(rx, ry, rw, rh))
-            lbl = f"OBS-01 ALGILANDI · %{int(round(conf * 100))}"
-            p.fillRect(QRectF(rx, max(draw_rect.top(), ry - 16), 146, 15), QColor(14, 34, 26, 220))
-            p.setPen(QColor("#b8ffdf"))
+            if self.tracking_active:
+                # Draw lock vector from camera center to target center
+                p.setPen(QPen(QColor(245, 185, 66, 190), 1.3, Qt.DashLine))
+                p.drawLine(QPointF(self.width() / 2.0, self.height() / 2.0), QPointF(rx + rw / 2.0, ry + rh / 2.0))
+            tag = "TAKİP AKTİF" if self.tracking_active else "ALGILANDI"
+            lbl = f"OBS-01 {tag} · %{int(round(conf * 100))}"
+            bg = QColor(42, 30, 10, 225) if self.tracking_active else QColor(14, 34, 26, 220)
+            p.fillRect(QRectF(rx, max(draw_rect.top(), ry - 16), 166, 15), bg)
+            p.setPen(QColor("#ffe6a8") if self.tracking_active else QColor("#b8ffdf"))
             p.setFont(QFont("DejaVu Sans Mono", 6.9, QFont.Bold))
-            p.drawText(QRectF(rx + 4, max(draw_rect.top(), ry - 16), 140, 15), Qt.AlignVCenter | Qt.AlignLeft, lbl)
+            p.drawText(QRectF(rx + 4, max(draw_rect.top(), ry - 16), 160, 15), Qt.AlignVCenter | Qt.AlignLeft, lbl)
 
         # Subtle aviation crosshair overlay
         cx, cy = self.width() / 2.0, self.height() / 2.0
@@ -1418,6 +1466,12 @@ class BonesDesktopWindow(QMainWindow):
         self.chk_detect.setChecked(True)
         self.chk_detect.toggled.connect(lambda c: setattr(self.cam_hud, "detect_enabled", c))
         top.addWidget(self.chk_detect)
+        self.btn_track_obs = QPushButton("OBS-01 Takip Et")
+        self.btn_track_obs.setCheckable(True)
+        self.btn_track_obs.setFocusPolicy(Qt.NoFocus)
+        self.btn_track_obs.setToolTip("OpenCV ile tespit edilen OBS-01 panosunu ortalayıp ~3.5 m mesafede tutar")
+        self.btn_track_obs.toggled.connect(self._toggle_visual_servoing)
+        top.addWidget(self.btn_track_obs)
         btn_snap = QPushButton("Fotoğraf Kaydet")
         btn_snap.setFocusPolicy(Qt.NoFocus)
         btn_snap.clicked.connect(self._save_snapshot)
@@ -1456,7 +1510,22 @@ class BonesDesktopWindow(QMainWindow):
             topic = self.cmb_cam.currentData()
             self.ros.set_camera_topic(topic)
         else:
+            if getattr(self, "btn_track_obs", None) and self.btn_track_obs.isChecked():
+                self.btn_track_obs.setChecked(False)
             self.ros.set_camera_topic(None)
+
+    def _toggle_visual_servoing(self, active: bool) -> None:
+        self.cam_hud.tracking_active = active
+        self.btn_track_obs.setText("Takibi Durdur" if active else "OBS-01 Takip Et")
+        self._last_det_ts = time.monotonic() if active else 0.0
+        if active:
+            self.chk_detect.setChecked(True)
+            self.cmb_cam.setCurrentIndex(0)  # FPV Burun kamerası
+            self._append_alert({"ts": time.time(), "level": "BİLGİ", "message": "Görsel takip (IBVS) başlatıldı — OBS-01 ortalanıyor (~3.5 m mesafe)"})
+        else:
+            self.ros.send_manual(0.0, 0.0, 0.0, 0.0)
+            self._append_alert({"ts": time.time(), "level": "BİLGİ", "message": "Görsel takip durduruldu"})
+        self.cam_hud.update()
 
     def _on_cam_changed(self) -> None:
         self.cam_hud.set_camera_label(self.cmb_cam.currentText())
@@ -1465,6 +1534,30 @@ class BonesDesktopWindow(QMainWindow):
 
     def _update_camera_frame(self, qimg: QImage) -> None:
         self.cam_hud.set_frame(qimg)
+        if not getattr(self, "btn_track_obs", None) or not self.btn_track_obs.isChecked():
+            return
+        # Image-Based Visual Servoing (safe observation standoff ~3.5 m)
+        box = self.cam_hud._det_box
+        now = time.monotonic()
+        if box is None:
+            if (now - getattr(self, "_last_det_ts", 0.0)) > 1.6:
+                self.ros.send_manual(0.0, 0.0, 0.0, 0.0)
+            return
+        self._last_det_ts = now
+        bx, by, bw, bh, _conf = box
+        fw, fh = self.cam_hud._frame_size
+        cx = (bx + bw * 0.5) / max(1.0, float(fw))
+        cy = (by + bh * 0.5) / max(1.0, float(fh))
+        size_ratio = bw / max(1.0, float(fw))
+
+        ex = cx - 0.50  # + = target on right -> yaw right (negative wz in ENU)
+        ey = cy - 0.48  # + = target lower -> descend slightly
+        es = 0.24 - size_ratio  # + = too far -> move gently forward
+
+        wz = max(-0.65, min(0.65, -ex * 1.15)) if abs(ex) > 0.04 else 0.0
+        vz = max(-0.45, min(0.45, -ey * 0.85)) if abs(ey) > 0.06 else 0.0
+        vx = max(-0.85, min(1.45, es * 4.2)) if abs(es) > 0.025 else 0.0
+        self.ros.send_manual(vx, 0.0, vz, wz)
 
     def _save_snapshot(self) -> None:
         fp = self.cam_hud.save_snapshot()

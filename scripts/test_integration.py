@@ -73,10 +73,14 @@ def test_live_gazebo_stack() -> None:
                     fn()
                 rclpy.spin_once(node, timeout_sec=0.08)
 
-        pump(2.0)
+        end_wait = time.time() + 10.0
+        while time.time() < end_wait and not latest[0].get("sim_connected"):
+            rclpy.spin_once(node, timeout_sec=0.15)
+        pump(1.2)
         assert latest[0].get("sim_connected"), "Gazebo telemetry did not connect"
         assert latest[0].get("mode") == "DISARMED", f"Expected DISARMED on boot, got {latest[0].get('mode')}"
-        print(f"[PASS] Boot DISARMED | Lidar rays={scan_seen[0]} | FPV={'OK' if fpv_img[0] else 'MISSING'}")
+        wind_spd = float((latest[0].get("wind") or {}).get("speed", 0.0))
+        print(f"[PASS] Boot DISARMED | Lidar rays={scan_seen[0]} | Wind={wind_spd:.2f} m/s | FPV={'OK' if fpv_img[0] else 'MISSING'}")
 
         # Climb via +Z auto-arm
         def climb():

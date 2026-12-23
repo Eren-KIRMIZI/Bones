@@ -603,7 +603,7 @@ def build_world() -> Path:
     </spherical_coordinates>
 
     <wind>
-      <linear_velocity>0.0 0.0 0.0</linear_velocity>
+      <linear_velocity>1.3 -0.7 0.0</linear_velocity>
     </wind>
 
     <scene>
@@ -640,7 +640,21 @@ def build_world() -> Path:
     </plugin>
     <plugin filename="gz-sim-imu-system" name="gz::sim::systems::Imu"/>
     <plugin filename="gz-sim-navsat-system" name="gz::sim::systems::NavSat"/>
-    <plugin filename="gz-sim-particle-emitter-system" name="gz::sim::systems::ParticleEmitter"/>
+    <plugin filename="gz-sim-wind-effects-system" name="gz::sim::systems::WindEffects">
+      <force_approximation_scaling_factor>0.35</force_approximation_scaling_factor>
+      <horizontal>
+        <magnitude>
+          <time_for_rise>4.0</time_for_rise>
+          <sin><amplitude_percent>0.45</amplitude_percent><period>14.0</period></sin>
+          <noise type="gaussian"><mean>0</mean><stddev>0.12</stddev></noise>
+        </magnitude>
+        <direction>
+          <time_for_rise>6.0</time_for_rise>
+          <sin><amplitude>0.28</amplitude><period>18.0</period></sin>
+          <noise type="gaussian"><mean>0</mean><stddev>0.05</stddev></noise>
+        </direction>
+      </horizontal>
+    </plugin>
 
     <include><uri>model://BaseEnvironment</uri></include>
     <!-- Bones sits dead-center on PAD-01 (disc top 0.102 + skid offset 0.266 = 0.368) -->

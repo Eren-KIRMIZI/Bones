@@ -90,6 +90,10 @@ class BonesFlightController(Node):
         self.manual_stamp = 0.0
         self.imu_gyro = [0.0, 0.0, 0.0]
         self._alt_int = 0.0
+        self._xy_int = [0.0, 0.0]  # world-frame integral wind-drift compensator
+        self._hover_xy: tuple[float, float] | None = None
+        self._wind_ext_stamp = 0.0
+        self._boot_mono = time.monotonic()
         self._last_cmd = [0.0, 0.0, 0.0, 0.0]  # vx, vy, vz, wz (body frame)
         self.avoidance_active = False
         self.avoidance_nearest = ("-", 99.0)
@@ -194,6 +198,7 @@ class BonesFlightController(Node):
         spd = math.hypot(msg.x, msg.y)
         deg = (math.degrees(math.atan2(msg.y, msg.x)) + 360.0) % 360.0
         self.wind = {"vx": round(msg.x, 2), "vy": round(msg.y, 2), "speed": round(spd, 2), "deg": round(deg, 1)}
+        self._wind_ext_stamp = time.monotonic()
 
     def _on_mission_state(self, msg: String) -> None:
         try:
@@ -327,6 +332,8 @@ class BonesFlightController(Node):
     def _publish_zero(self) -> None:
         self._last_cmd = [0.0, 0.0, 0.0, 0.0]
         self._alt_int = 0.0
+        self._xy_int = [0.0, 0.0]
+        self._hover_xy = None
         self.avoidance_active = False
         self.cmd_vel_pub.publish(Twist())
 
@@ -468,6 +475,21 @@ class BonesFlightController(Node):
         if self.sim_connected and (now - self.last_odom_time) > 2.5:
             self.sim_connected = False
 
+        # Mirror Gazebo WindEffects profile (base 1.3/-0.7 m/s + smooth 14 s gust cycle)
+        if (now - self._wind_ext_stamp) > 2.0:
+            t_w = now - self._boot_mono
+            gust = 1.0 + 0.45 * math.sin(2.0 * math.pi * t_w / 14.0)
+            ang = math.atan2(-0.7, 1.3) + 0.28 * math.sin(2.0 * math.pi * t_w / 18.0)
+            base_spd = math.hypot(1.3, -0.7) * gust
+            wvx = base_spd * math.cos(ang)
+            wvy = base_spd * math.sin(ang)
+            self.wind = {
+                "vx": round(wvx, 2),
+                "vy": round(wvy, 2),
+                "speed": round(base_spd, 2),
+                "deg": round((math.degrees(ang) + 360.0) % 360.0, 1),
+            }
+
         # Battery consumption physics (hover ~24 A, climb/sprint higher, idle ~1.2 A)
         airborne = (self.pos[2] - config.GROUND_REST_Z) > 0.25
         spd = math.hypot(self.vel[0], self.vel[1])
@@ -520,6 +542,7 @@ class BonesFlightController(Node):
 
         elif self.mode == "MANUAL":
             if (now - self.manual_stamp) < 0.55:
+                self._hover_xy = None
                 vx, vy, vz, wz = self.manual_twist
                 if self.pos[2] > config.PAD_TOP_Z + config.MAX_ALT and vz > 0:
                     vz = 0.0
@@ -554,11 +577,16 @@ class BonesFlightController(Node):
             tz = -0.92 if agl > 1.2 else -0.40
 
         elif self.mode in ("MISSION", "RTH") and self.goto_target is not None:
+            self._hover_xy = None
             gx, gy, gz, gyaw = self.goto_target
             dx, dy = gx - self.pos[0], gy - self.pos[1]
             dist_xy = math.hypot(dx, dy)
-            wx = _clamp(dx * 0.80 - 0.18 * self.vel[0], -3.1, 3.1)
-            wy = _clamp(dy * 0.80 - 0.18 * self.vel[1], -3.1, 3.1)
+            # Integral XY wind-drift compensation
+            if dist_xy < 6.0:
+                self._xy_int[0] = _clamp(self._xy_int[0] + dx * dt * 0.35, -0.9, 0.9)
+                self._xy_int[1] = _clamp(self._xy_int[1] + dy * dt * 0.35, -0.9, 0.9)
+            wx = _clamp(dx * 0.80 + self._xy_int[0] - 0.18 * self.vel[0], -3.1, 3.1)
+            wy = _clamp(dy * 0.80 + self._xy_int[1] - 0.18 * self.vel[1], -3.1, 3.1)
             wx, wy = self._apply_obstacle_avoidance(wx, wy, self.mode, now)
             tx, ty = self._world_to_body_xy(wx, wy)
             tz = self._alt_pid(gz, dt, vmax=1.45)
@@ -573,8 +601,17 @@ class BonesFlightController(Node):
                 self._emit_alert("BİLGİ", "PAD-01 üzerine ulaşıldı — iniş başlatılıyor")
 
         else:
-            # HOVERING — PID-locked altitude & gentle obstacle keep-out
-            wx, wy = self._apply_obstacle_avoidance(0.0, 0.0, "MANUAL", now)
+            # HOVERING — PID-locked altitude + integral XY wind-drift hold
+            if self._hover_xy is None:
+                self._hover_xy = (self.pos[0], self.pos[1])
+                self._xy_int = [0.0, 0.0]
+            hdx = self._hover_xy[0] - self.pos[0]
+            hdy = self._hover_xy[1] - self.pos[1]
+            self._xy_int[0] = _clamp(self._xy_int[0] + hdx * dt * 0.45, -1.0, 1.0)
+            self._xy_int[1] = _clamp(self._xy_int[1] + hdy * dt * 0.45, -1.0, 1.0)
+            wx = _clamp(hdx * 0.95 + self._xy_int[0] - 0.25 * self.vel[0], -1.8, 1.8)
+            wy = _clamp(hdy * 0.95 + self._xy_int[1] - 0.25 * self.vel[1], -1.8, 1.8)
+            wx, wy = self._apply_obstacle_avoidance(wx, wy, "MANUAL", now)
             tx, ty = self._world_to_body_xy(wx, wy)
             if self.manual_hold_z is not None:
                 tz = self._alt_pid(self.manual_hold_z, dt, vmax=0.9)
