@@ -25,6 +25,7 @@ def generate_launch_description() -> LaunchDescription:
     bridge_cfg = str(repo_root / "src" / "bones_sim" / "config" / "bridge.yaml")
 
     headless = LaunchConfiguration("headless")
+    with_gui = LaunchConfiguration("with_gui")
     with_gcs = LaunchConfiguration("with_gcs")
     render_engine = LaunchConfiguration("render_engine")
     qt_platform = LaunchConfiguration("qt_platform")
@@ -33,7 +34,8 @@ def generate_launch_description() -> LaunchDescription:
 
     return LaunchDescription([
         DeclareLaunchArgument("headless", default_value="false", description="Run Gazebo without GUI window"),
-        DeclareLaunchArgument("with_gcs", default_value="true", description="Launch Web Ground Control Station server"),
+        DeclareLaunchArgument("with_gui", default_value="true", description="Launch native PySide6 desktop control panel"),
+        DeclareLaunchArgument("with_gcs", default_value="false", description="Launch optional Web Ground Control Station server"),
         DeclareLaunchArgument("render_engine", default_value="ogre", description="Gazebo render engine (VMware-safe fast default: ogre)"),
         DeclareLaunchArgument("qt_platform", default_value="xcb", description="Qt platform (xcb = XWayland, stable with OGRE 1)"),
         DeclareLaunchArgument("world", default_value=world_file, description="Full path to Gazebo SDF world file"),
@@ -79,6 +81,13 @@ def generate_launch_description() -> LaunchDescription:
             name="bones_vfx_manager",
             parameters=[{"models_dir": models_dir}],
             output="screen",
+        ),
+        Node(
+            package="bones_sim",
+            executable="desktop_gui",
+            name="bones_desktop_gui",
+            output="screen",
+            condition=IfCondition(with_gui),
         ),
         Node(
             package="bones_sim",

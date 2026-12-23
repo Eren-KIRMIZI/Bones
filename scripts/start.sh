@@ -7,19 +7,22 @@ export GZ_SIM_RESOURCE_PATH="$ROOT/assets/models"
 export SDF_PATH="$ROOT/assets/models"
 
 HEADLESS="false"
-WITH_GCS="true"
+WITH_GUI="true"
+WITH_GCS="false"
 RENDER_ENGINE="ogre"
 PORT="8080"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --headless) HEADLESS="true"; shift ;;
+    --no-gui) WITH_GUI="false"; shift ;;
+    --gcs) WITH_GCS="true"; shift ;;
     --no-gcs) WITH_GCS="false"; shift ;;
     --ogre2) RENDER_ENGINE="ogre2"; shift ;;
     --sw-gl) export LIBGL_ALWAYS_SOFTWARE=1; shift ;;
     --hw-gl) export LIBGL_ALWAYS_SOFTWARE=0; shift ;;
     --port) PORT="$2"; shift 2 ;;
-    *) echo "Usage: $0 [--headless] [--no-gcs] [--ogre2] [--sw-gl|--hw-gl] [--port PORT]"; exit 1 ;;
+    *) echo "Usage: $0 [--headless] [--no-gui] [--gcs] [--no-gcs] [--ogre2] [--sw-gl|--hw-gl] [--port PORT]"; exit 1 ;;
   esac
 done
 
@@ -35,6 +38,6 @@ fi
 source "$ROOT/install/setup.bash"
 set -u
 
-echo "[BONES] Launching Bones Sanctuary — Citadel Valley ($RENDER_ENGINE, xcb, headless=$HEADLESS, gcs=$WITH_GCS, port=$PORT)"
+echo "[BONES] Launching Bones Sanctuary — Citadel Valley ($RENDER_ENGINE, xcb, headless=$HEADLESS, gui=$WITH_GUI, gcs=$WITH_GCS, port=$PORT)"
 exec ros2 launch bones_sim bones_sim.launch.py \
-  world:="$WORLD_FILE" headless:="$HEADLESS" with_gcs:="$WITH_GCS" render_engine:="$RENDER_ENGINE" port:="$PORT"
+  world:="$WORLD_FILE" headless:="$HEADLESS" with_gui:="$WITH_GUI" with_gcs:="$WITH_GCS" render_engine:="$RENDER_ENGINE" port:="$PORT"

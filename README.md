@@ -1,6 +1,6 @@
 # BONES — Autonomous Industrial UAV Simulation
 
-A multi-layer robotics simulation project built on **ROS 2 Lyrical**, **Gazebo Sim 10 (Jetty)**, and a dark industrial **Web Ground Control Station (GCS)**.
+A multi-layer robotics simulation project built on **ROS 2 Lyrical**, **Gazebo Sim 10 (Jetty)**, a native **PySide6 Desktop Control Panel**, and an optional **Web Ground Control Station (GCS)**.
 
 > **Safety & Scope Notice:** Bones is an unarmed, non-combat autonomous observation and zone-marking UAV simulation. The optional **Cinematic VFX** module consists strictly of standalone visual-only simulation events (light trail, flash flare, layered smoke/flame plume, survey marker beacon) with no weapon, ammunition, explosive, or attack mechanics.
 
@@ -11,8 +11,9 @@ A multi-layer robotics simulation project built on **ROS 2 Lyrical**, **Gazebo S
 | Layer | Directory | Responsibility |
 | --- | --- | --- |
 | **Gazebo Sim 10** | `assets/`, `tools/` | Procedural **Bones** UAV mesh & PBR textures, brutalist overcast military base world (`bones_base.sdf`), collisions, multicopter motor physics, wind effects, IMU/NavSat/cameras, standalone VFX models |
-| **ROS 2 Lyrical** | `src/bones_sim/` | `ros_gz_bridge` config, physics-backed `flight_controller`, autonomous `mission_manager`, standalone `vfx_manager`, `gcs_server` |
-| **Web GCS** | `gcs/` | Zero-dependency dark anthracite aerospace dashboard with live MJPEG Gazebo camera switcher, HTML5 Canvas tactical map, real-time SSE telemetry, manual teleop, mission manager, VFX tester, and Web Audio SFX |
+| **ROS 2 Lyrical** | `src/bones_sim/` | `ros_gz_bridge` config, physics-backed `flight_controller`, autonomous `mission_manager`, standalone `vfx_manager`, native `desktop_gui`, optional `gcs_server` |
+| **Desktop GUI** | `src/bones_sim/bones_sim/desktop_gui.py` | Standalone matte-charcoal PySide6 control panel with interactive minimap route drawing, holdable `W/A/S/D` buttons + keyboard teleop, Auto Mode, Visual FX, and Logs |
+| **Web GCS (Optional)** | `gcs/` | Optional dark anthracite web dashboard (`./scripts/start.sh --gcs`) at `http://localhost:8080` |
 
 ---
 
@@ -59,14 +60,21 @@ Independent visual-only Gazebo entities paired with GCS camera shake, lens flash
 ## Quick Start
 
 ```bash
-# 1. Run with Gazebo GUI + ROS 2 stack + Web GCS
+# 1. Default: Gazebo GUI (OGRE 1 + xcb) + ROS 2 stack + native PySide6 Desktop GUI
 ./scripts/start.sh
 
-# 2. Or run Gazebo headless (recommended on VMs / software rendering)
-./scripts/start.sh --headless --port 8080
+# 2. Optional: also launch the Web GCS on http://localhost:8080
+./scripts/start.sh --gcs
+
+# 3. Headless Gazebo + Desktop GUI (or add --no-gui for server-only)
+./scripts/start.sh --headless
 ```
 
-Open **http://localhost:8080** in your browser.
+### Desktop Control Panel Controls
+- **Minimap:** Left-click to draw yellow diamond route waypoints; right-click to undo.
+- **Manual Flight:** Holdable **W / A / S / D**, **Q / E** (yaw), **+Z / -Z** buttons **or** keyboard (`WASD`/Arrows, `Q`/`E`, `Space`/`Shift`).
+- **Routes & Auto:** Save/load custom routes (`~/.local/share/bones/routes.json`), select **Follow drawn route**, **Patrol MARK-01..04**, or **Inspect OBS-01**, then click **Start Auto Mode**.
+- **Visual FX:** Standalone visual-only Gazebo events (`LIGHT TRAIL`, `IMPACT FLARE`, `MIST PLUME`, `CINEMATIC BURST`, `MARKER PULSE`).
 
 ---
 
