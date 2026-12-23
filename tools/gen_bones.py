@@ -386,9 +386,16 @@ def build_sdf(model_dir: Path) -> Path:
         <always_on>0</always_on>
         <update_rate>4</update_rate>
         <topic>/bones/front_camera/image</topic>
-      </sensor>
+      </sensor>"""
+
+    gimbal_xml = """    <link name="gimbal_link">
+      <pose>0.252 0.0 -0.167 0 0 0</pose>
+      <inertial><mass>0.05</mass>
+        <inertia><ixx>0.0001</ixx><iyy>0.0001</iyy><izz>0.0001</izz>
+                 <ixy>0</ixy><ixz>0</ixz><iyz>0</iyz></inertia>
+      </inertial>
       <sensor name="gimbal_camera" type="camera">
-        <pose>0.252 0.0 -0.167 0 0.52 0</pose>
+        <pose>0 0 0 0 0.52 0</pose>
         <camera>
           <horizontal_fov>1.08</horizontal_fov>
           <image><width>480</width><height>270</height><format>R8G8B8</format></image>
@@ -397,7 +404,15 @@ def build_sdf(model_dir: Path) -> Path:
         <always_on>0</always_on>
         <update_rate>3</update_rate>
         <topic>/bones/gimbal_camera/image</topic>
-      </sensor>"""
+      </sensor>
+    </link>
+    <joint name="gimbal_pitch_joint" type="revolute">
+      <parent>base_link</parent>
+      <child>gimbal_link</child>
+      <axis><xyz>0 1 0</xyz><limit><lower>-0.52</lower><upper>1.05</upper><effort>2.0</effort><velocity>1.5</velocity></limit>
+        <dynamics><damping>0.08</damping></dynamics>
+      </axis>
+    </joint>"""
 
     turning_dirs = ["ccw", "cw", "cw", "ccw"]
     dir_signs = [1, -1, -1, 1]
@@ -466,6 +481,7 @@ def build_sdf(model_dir: Path) -> Path:
 {visuals}
 {sensors}
     </link>
+{gimbal_xml}
 {chr(10).join(rotor_links)}
 {chr(10).join(joints)}
 {chr(10).join(motor_plugins)}
@@ -496,6 +512,15 @@ def build_sdf(model_dir: Path) -> Path:
     <plugin filename="gz-sim-joint-state-publisher-system"
             name="gz::sim::systems::JointStatePublisher">
       <topic>/bones/joint_states</topic>
+    </plugin>
+    <plugin filename="gz-sim-joint-position-controller-system"
+            name="gz::sim::systems::JointPositionController">
+      <joint_name>gimbal_pitch_joint</joint_name>
+      <topic>/bones/gimbal_pitch/cmd</topic>
+      <p_gain>2.0</p_gain>
+      <i_gain>0.05</i_gain>
+      <d_gain>0.12</d_gain>
+      <initial_position>0.0</initial_position>
     </plugin>
   </model>
 </sdf>

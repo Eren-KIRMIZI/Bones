@@ -1,0 +1,22 @@
+name: Bones CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Syntax check Python modules
+        run: python3 -m py_compile src/bones_sim/bones_sim/*.py tools/*.py scripts/test_integration.py
+      - name: Validate shell launcher
+        run: bash -n scripts/start.sh
+      - name: Run A* path planner unit tests
+        run: python3 scripts/test_integration.py

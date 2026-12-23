@@ -13,7 +13,9 @@
 from __future__ import annotations
 
 from collections import deque
+import base64
 import csv
+import html
 import json
 import math
 import os
@@ -73,7 +75,7 @@ from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from rclpy.signals import SignalHandlerOptions
 from sensor_msgs.msg import Image as RosImage
-from std_msgs.msg import String
+from std_msgs.msg import Float64, String
 
 from bones_sim import config
 from bones_sim.path_planner import plan_path
@@ -82,6 +84,7 @@ from bones_sim.path_planner import plan_path
 ROUTES_PATH = Path.home() / ".local" / "share" / "bones" / "routes.json"
 SNAPSHOT_DIR = Path.home() / ".local" / "share" / "bones" / "snapshots"
 EXPORT_DIR = Path.home() / ".local" / "share" / "bones" / "exports"
+REPORT_DIR = Path.home() / ".local" / "share" / "bones" / "reports"
 
 
 def _resolve_ui_assets_dir() -> Path:
@@ -814,6 +817,7 @@ class RosBridgeWorker(Node):
         self.cmd_pub = self.create_publisher(String, "/bones/cmd", 20)
         self.manual_pub = self.create_publisher(Twist, "/bones/manual_vel", 20)
         self.mission_pub = self.create_publisher(String, "/bones/mission_cmd", 10)
+        self.gimbal_pub = self.create_publisher(Float64, "/bones/gimbal_pitch/cmd", 10)
 
         self.create_subscription(String, "/bones/telemetry", self._cb_telem, 20)
         self.create_subscription(String, "/bones/alerts", self._cb_alert, 20)
@@ -878,6 +882,11 @@ class RosBridgeWorker(Node):
         m = String()
         m.data = json.dumps(payload)
         self.mission_pub.publish(m)
+
+    def send_gimbal_pitch(self, pitch_rad: float) -> None:
+        m = Float64()
+        m.data = float(max(-0.52, min(1.05, pitch_rad)))
+        self.gimbal_pub.publish(m)
 
 
 class CameraHudWidget(QWidget):
@@ -1167,9 +1176,14 @@ class BonesDesktopWindow(QMainWindow):
         self.chk_stay_safe.toggled.connect(self._toggle_stay_safe)
         self.chk_topmost = QCheckBox("Üstte Tut")
         self.chk_topmost.toggled.connect(self._toggle_topmost)
+        self.chk_audio = QCheckBox("Ses")
+        self.chk_audio.setChecked(True)
+        self.chk_audio.setToolTip("Kritik ve engel kaçınma uyarılarında hafif sesli bildirim")
+        self._last_beep_ts = 0.0
         chk_row.addWidget(self.chk_show_map)
         chk_row.addWidget(self.chk_stay_safe)
         chk_row.addWidget(self.chk_topmost)
+        chk_row.addWidget(self.chk_audio)
         chk_row.addStretch(1)
         left.addLayout(chk_row)
 
@@ -1478,6 +1492,26 @@ class BonesDesktopWindow(QMainWindow):
         top.addWidget(btn_snap)
         lay.addLayout(top)
 
+        gmb_row = QHBoxLayout()
+        gmb_row.addWidget(QLabel("Gimbal Eğim:"))
+        self.sld_gimbal = QSlider(Qt.Horizontal)
+        self.sld_gimbal.setRange(-30, 60)
+        self.sld_gimbal.setValue(0)
+        self.sld_gimbal.setFocusPolicy(Qt.NoFocus)
+        self.lbl_gimbal = QLabel("0°")
+        self.lbl_gimbal.setMinimumWidth(34)
+        self.lbl_gimbal.setStyleSheet("font-family: 'DejaVu Sans Mono', monospace; color: #dce1e8;")
+        self.sld_gimbal.valueChanged.connect(self._on_gimbal_changed)
+        btn_gmb_reset = QPushButton("Sıfırla")
+        btn_gmb_reset.setFixedSize(62, 22)
+        btn_gmb_reset.setStyleSheet("padding: 1px 4px;")
+        btn_gmb_reset.setFocusPolicy(Qt.NoFocus)
+        btn_gmb_reset.clicked.connect(lambda: self.sld_gimbal.setValue(0))
+        gmb_row.addWidget(self.sld_gimbal, 1)
+        gmb_row.addWidget(self.lbl_gimbal)
+        gmb_row.addWidget(btn_gmb_reset)
+        lay.addLayout(gmb_row)
+
         self.cam_hud = CameraHudWidget()
         lay.addWidget(self.cam_hud, 1)
 
@@ -1606,15 +1640,20 @@ class BonesDesktopWindow(QMainWindow):
         btn_csv.setStyleSheet("padding: 2px 6px;")
         btn_csv.clicked.connect(lambda: self._export_telemetry("csv"))
         btn_json = QPushButton("JSON Dışa Aktar")
-        btn_json.setFixedSize(125, 24)
+        btn_json.setFixedSize(120, 24)
         btn_json.setStyleSheet("padding: 2px 6px;")
         btn_json.clicked.connect(lambda: self._export_telemetry("json"))
+        btn_html = QPushButton("HTML Rapor")
+        btn_html.setFixedSize(105, 24)
+        btn_html.setStyleSheet("padding: 2px 6px;")
+        btn_html.clicked.connect(self._export_html_report)
         btn_clr_ch = QPushButton("Grafikleri Sıfırla")
-        btn_clr_ch.setFixedSize(130, 24)
+        btn_clr_ch.setFixedSize(120, 24)
         btn_clr_ch.setStyleSheet("padding: 2px 6px;")
         btn_clr_ch.clicked.connect(self._clear_charts)
         exp_row.addWidget(btn_csv)
         exp_row.addWidget(btn_json)
+        exp_row.addWidget(btn_html)
         exp_row.addStretch(1)
         exp_row.addWidget(btn_clr_ch)
         hl.addLayout(exp_row)
@@ -1642,6 +1681,84 @@ class BonesDesktopWindow(QMainWindow):
                 writer.writeheader()
                 writer.writerows(rows)
         self._append_alert({"ts": time.time(), "level": "BİLGİ", "message": f"Telemetri dışa aktarıldı ({len(rows)} satır): {fp}"})
+
+    def _on_gimbal_changed(self, deg: int) -> None:
+        self.lbl_gimbal.setText(f"{deg:+d}°" if deg else "0°")
+        self.ros.send_gimbal_pitch(math.radians(float(deg)))
+
+    def _export_html_report(self) -> None:
+        REPORT_DIR.mkdir(parents=True, exist_ok=True)
+        stamp = time.strftime("%Y%m%d_%H%M%S")
+        fp = REPORT_DIR / f"bones_rapor_{stamp}.html"
+        rows = list(self._telem_log)
+        max_alt = max((float(r.get("alt_agl", 0)) for r in rows), default=0.0)
+        max_spd = max((float(r.get("speed", 0)) for r in rows), default=0.0)
+        min_bat = min((float(r.get("bat_pct", 100)) for r in rows), default=100.0)
+        avoid_cnt = sum(1 for r in rows if r.get("avoid"))
+
+        # Inline SVG altitude curve
+        svg_pts = ""
+        if len(rows) > 1:
+            amax = max(5.0, max_alt * 1.15)
+            coords = []
+            for i, r in enumerate(rows):
+                x = 10 + (i / max(1, len(rows) - 1)) * 580
+                y = 110 - (float(r.get("alt_agl", 0)) / amax) * 95
+                coords.append(f"{x:.1f},{y:.1f}")
+            svg_pts = " ".join(coords)
+
+        hist = (self.telemetry.get("mission") or {}).get("history", []) or []
+        hist_rows = "".join(
+            f"<tr><td>{html.escape(str(h.get('name', '')))}</td>"
+            f"<td>{html.escape(MISSION_TR.get(str(h.get('status', '')), str(h.get('status', ''))))}</td>"
+            f"<td>{float(h.get('duration_s', 0)):.0f} sn</td>"
+            f"<td>{int(h.get('waypoints', 0))}</td><td>{int(h.get('marked', 0))}</td></tr>"
+            for h in hist
+        ) or "<tr><td colspan='5'>Kayıtlı görev yok.</td></tr>"
+
+        snaps_html = ""
+        if SNAPSHOT_DIR.exists():
+            snaps = sorted(SNAPSHOT_DIR.glob("*.png"), reverse=True)[:4]
+            cards = []
+            for sp in snaps:
+                b64 = base64.b64encode(sp.read_bytes()).decode("ascii")
+                cards.append(f"<figure><img src='data:image/png;base64,{b64}' alt='{html.escape(sp.name)}'/><figcaption>{html.escape(sp.name)}</figcaption></figure>")
+            if cards:
+                snaps_html = "<h2>Son Kamera Kayıtları</h2><div class='snaps'>" + "".join(cards) + "</div>"
+
+        doc = f"""<!doctype html><html lang='tr'><head><meta charset='utf-8'/>
+<title>Bones Görev Raporu — {stamp}</title>
+<style>
+body{{background:#1c1e21;color:#dde2e8;font-family:'Noto Sans',Arial,sans-serif;max-width:860px;margin:24px auto;padding:0 18px}}
+h1,h2{{border-bottom:1px solid #3c424a;padding-bottom:6px;color:#f0f3f6}}
+.grid{{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:14px 0}}
+.card{{background:#25282c;border:1px solid #3c424a;border-radius:4px;padding:10px 12px}}
+.card span{{display:block;font-size:11px;color:#9ba3ae}}
+.card strong{{font-size:20px;color:#eef2f6}}
+table{{width:100%;border-collapse:collapse;background:#25282c;border:1px solid #3c424a}}
+th,td{{padding:7px 9px;border-bottom:1px solid #32373e;text-align:left;font-size:13px}}
+th{{background:#2d3137}}
+svg{{width:100%;background:#16181a;border:1px solid #3c424a;border-radius:4px}}
+.snaps{{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}}
+figure{{margin:0;background:#25282c;border:1px solid #3c424a;padding:6px;border-radius:4px}}
+img{{width:100%;border-radius:2px}}figcaption{{font-size:11px;color:#9ea6b0;margin-top:4px}}
+</style></head><body>
+<h1>BONES (BN-01) — Uçuş ve Görev Raporu</h1>
+<p>Tarih: {time.strftime('%Y-%m-%d %H:%M:%S')} · Harita: Kale Vadisi · Örnek Sayısı: {len(rows)}</p>
+<div class='grid'>
+  <div class='card'><span>Maks. İrtifa</span><strong>{max_alt:.1f} m</strong></div>
+  <div class='card'><span>Maks. Yer Hızı</span><strong>{max_spd:.1f} m/sn</strong></div>
+  <div class='card'><span>Min. Batarya</span><strong>%{min_bat:.0f}</strong></div>
+  <div class='card'><span>Engel Kaçınma</span><strong>{avoid_cnt} olay</strong></div>
+</div>
+<h2>İrtifa Profili (AGL)</h2>
+<svg viewBox='0 0 600 120'><polyline fill='none' stroke='#5fa8dc' stroke-width='2' points='{svg_pts}'/></svg>
+<h2>Görev Geçmişi</h2>
+<table><thead><tr><th>Görev</th><th>Durum</th><th>Süre</th><th>Nokta</th><th>İşaret</th></tr></thead><tbody>{hist_rows}</tbody></table>
+{snaps_html}
+</body></html>"""
+        fp.write_text(doc, encoding="utf-8")
+        self._append_alert({"ts": time.time(), "level": "BİLGİ", "message": f"HTML görev raporu oluşturuldu: {fp}"})
 
     # ---------------- Sekme 4: Sistem Kayıtları
     def _build_logs_tab(self) -> QWidget:
@@ -1996,6 +2113,12 @@ class BonesDesktopWindow(QMainWindow):
         lvl = str(a.get("level", "BİLGİ"))
         msg = str(a.get("message", ""))
         self.log_box.appendPlainText(f"[{ts}] [{lvl}] {msg}")
+        if getattr(self, "chk_audio", None) and self.chk_audio.isChecked():
+            if lvl in ("KRİTİK", "HATA", "UYARI", "WARN", "ERROR", "CRITICAL"):
+                now = time.monotonic()
+                if (now - getattr(self, "_last_beep_ts", 0.0)) > 2.5:
+                    self._last_beep_ts = now
+                    QApplication.beep()
 
 
 def main(args=None) -> None:

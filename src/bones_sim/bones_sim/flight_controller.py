@@ -100,6 +100,7 @@ class BonesFlightController(Node):
         self._last_avoid_alert = 0.0
         self._low_bat_triggered = False
         self.lidar_min_dist = 99.0
+        self.lidar_nearest_normal = (0.0, 0.0)  # away-from-hit unit vector (world ENU)
         self.lidar_points: list[list[float]] = []  # world XY hit points for minimap
         self.lidar_stamp = 0.0
         self._last_manual_vz = 0.0
@@ -177,20 +178,24 @@ class BonesFlightController(Node):
         px, py = self.pos[0], self.pos[1]
         yaw = self.rpy[2]
         min_r = 99.0
+        min_n = (0.0, 0.0)
         pts: list[list[float]] = []
         r_min = max(0.85, float(msg.range_min))
         r_max = min(28.0, float(msg.range_max))
         for i, rng in enumerate(msg.ranges):
             if not math.isfinite(rng) or rng < r_min or rng > r_max:
                 continue
+            ang = yaw + float(msg.angle_min) + i * float(msg.angle_increment)
             if rng < min_r:
                 min_r = float(rng)
+                # Vector pointing AWAY from the detected obstacle hit
+                min_n = (-math.cos(ang), -math.sin(ang))
             if i % step == 0:
-                ang = yaw + float(msg.angle_min) + i * float(msg.angle_increment)
                 wx = px + rng * math.cos(ang)
                 wy = py + rng * math.sin(ang)
                 pts.append([round(wx, 1), round(wy, 1)])
         self.lidar_min_dist = round(min_r, 2)
+        self.lidar_nearest_normal = min_n
         self.lidar_points = pts[:36]
         self.lidar_stamp = time.monotonic()
 
@@ -393,6 +398,17 @@ class BonesFlightController(Node):
             gd = max(0.0, config.GEOFENCE_XY + py)
             if gd < best_d:
                 best_name, best_d, best_nx, best_ny = "GÜVENLİ SINIR", gd, 0.0, 1.0
+
+        # Fuse live 360° Lidar obstacle rays (catches unmapped & dynamic obstacles!)
+        agl = pz - config.GROUND_REST_Z
+        if agl > 0.65 and (time.monotonic() - self.lidar_stamp) < 1.5:
+            if 0.85 <= self.lidar_min_dist < best_d:
+                lnx, lny = self.lidar_nearest_normal
+                if math.hypot(lnx, lny) > 0.5:
+                    best_name = "LİDAR ENGEL"
+                    best_d = self.lidar_min_dist
+                    best_nx, best_ny = lnx, lny
+
         return best_name, best_d, best_nx, best_ny
 
     def _apply_obstacle_avoidance(
