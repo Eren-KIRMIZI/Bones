@@ -87,6 +87,8 @@
         g.gain.exponentialRampToValueAtTime(0.001, t + 0.95);
         sub.connect(g); g.connect(audioCtx.destination);
         sub.start(t); sub.stop(t + 1.0);
+      } else if (kind === "mist") {
+        makeNoise(1.8, 340, 0.14);
       } else if (kind === "marker") {
         const osc = audioCtx.createOscillator();
         const g = audioCtx.createGain();
@@ -462,6 +464,7 @@
   $("btnVfxTrail").onclick = () => postJson("/api/vfx", { effect: "light_trail", x: 5, y: -2, z: 4.0, label: "LIGHT TRAIL" });
   $("btnVfxFlare").onclick = () => postJson("/api/vfx", { effect: "impact_flare", x: 8, y: -4, z: 0.1, label: "IMPACT FLARE" });
   $("btnVfxBurst").onclick = () => postJson("/api/vfx", { effect: "cinematic_burst", x: 10, y: 7, z: 0.05, label: "CINEMATIC BURST" });
+  $("btnVfxMist").onclick = () => postJson("/api/vfx", { effect: "mist_plume", x: 8, y: -3, z: 0.2, label: "MIST PLUME" });
   $("btnVfxMarker").onclick = () => postJson("/api/vfx", { effect: "marker_pulse", x: telemetry?.position?.x ?? 0, y: telemetry?.position?.y ?? 0, z: 0.08, label: "MARKER PULSE" });
   $("btnVfxReset").onclick = () => postJson("/api/vfx", { action: "RESET" });
 

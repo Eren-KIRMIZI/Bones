@@ -28,6 +28,7 @@ def generate_launch_description() -> LaunchDescription:
     with_gcs = LaunchConfiguration("with_gcs")
     render_engine = LaunchConfiguration("render_engine")
     qt_platform = LaunchConfiguration("qt_platform")
+    world = LaunchConfiguration("world")
     port = LaunchConfiguration("port")
 
     return LaunchDescription([
@@ -35,6 +36,7 @@ def generate_launch_description() -> LaunchDescription:
         DeclareLaunchArgument("with_gcs", default_value="true", description="Launch Web Ground Control Station server"),
         DeclareLaunchArgument("render_engine", default_value="ogre", description="Gazebo render engine (VMware-safe fast default: ogre)"),
         DeclareLaunchArgument("qt_platform", default_value="xcb", description="Qt platform (xcb = XWayland, stable with OGRE 1)"),
+        DeclareLaunchArgument("world", default_value=world_file, description="Full path to Gazebo SDF world file"),
         DeclareLaunchArgument("port", default_value="8080", description="Ground Control Station HTTP port"),
 
         SetEnvironmentVariable("QT_QPA_PLATFORM", qt_platform),
@@ -42,12 +44,12 @@ def generate_launch_description() -> LaunchDescription:
         SetEnvironmentVariable("SDF_PATH", models_dir),
 
         ExecuteProcess(
-            cmd=["gz", "sim", "-s", "-r", "--render-engine", render_engine, world_file],
+            cmd=["gz", "sim", "-s", "-r", "--render-engine", render_engine, world],
             output="screen",
             condition=IfCondition(headless),
         ),
         ExecuteProcess(
-            cmd=["gz", "sim", "-r", "--render-engine", render_engine, "--gui-config", gui_cfg, world_file],
+            cmd=["gz", "sim", "-r", "--render-engine", render_engine, "--gui-config", gui_cfg, world],
             output="screen",
             condition=UnlessCondition(headless),
         ),

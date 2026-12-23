@@ -340,12 +340,62 @@ def build_marker_pulse() -> Path:
     )
 
 
+def build_mist_plume() -> Path:
+    """Rolling atmospheric volumetric mist / smoke bank (standalone visual event)."""
+    clouds = [
+        ("mist_a", 0.0, 0.0, 1.2, 2.2, 0.56, 0.62, 0.65, 0.68),
+        ("mist_b", 1.9, 1.1, 1.6, 2.4, 0.60, 0.66, 0.69, 0.72),
+        ("mist_c", -1.8, -0.9, 1.4, 2.1, 0.58, 0.60, 0.63, 0.66),
+        ("mist_d", 0.7, -1.6, 2.6, 2.7, 0.68, 0.70, 0.72, 0.75),
+        ("mist_e", -0.8, 1.5, 3.1, 2.9, 0.72, 0.72, 0.74, 0.76),
+        ("mist_f", 0.2, 0.1, 4.4, 3.3, 0.78, 0.76, 0.78, 0.80),
+    ]
+    xml = "\n".join(
+        f"""      <visual name="{name}">
+        <pose>{x:.2f} {y:.2f} {z:.2f} 0 0 0</pose>
+        <geometry><sphere><radius>{r:.2f}</radius></sphere></geometry>
+        <transparency>{tr:.2f}</transparency>
+        <material>
+          <ambient>{cr:.2f} {cg:.2f} {cb:.2f} 1</ambient>
+          <diffuse>{cr:.2f} {cg:.2f} {cb:.2f} 1</diffuse>
+        </material>
+        <cast_shadows>false</cast_shadows>
+      </visual>"""
+        for name, x, y, z, r, tr, cr, cg, cb in clouds
+    )
+    body = f"""    <link name="vfx_link">
+{xml}
+      <particle_emitter name="rolling_mist" type="box">
+        <pose>0 0 0.5 0 0 0</pose>
+        <emitting>true</emitting>
+        <size>5.2 5.2 0.8</size>
+        <particle_size>2.6 2.6 2.6</particle_size>
+        <lifetime>8.0</lifetime>
+        <min_velocity>0.4</min_velocity>
+        <max_velocity>1.4</max_velocity>
+        <scale_rate>0.55</scale_rate>
+        <rate>28</rate>
+        <color_start>0.68 0.71 0.75 0.62</color_start>
+        <color_end>0.82 0.85 0.88 0.0</color_end>
+        <material>
+          <diffuse>0.72 0.75 0.78 1</diffuse>
+        </material>
+      </particle_emitter>
+    </link>"""
+    return _write_model(
+        "VfxMistPlume",
+        "Standalone atmospheric rolling mist and layered smoke visual effect.",
+        body,
+    )
+
+
 def main() -> None:
     models = [
         build_light_trail(),
         build_impact_flare(),
         build_cinematic_burst(),
         build_marker_pulse(),
+        build_mist_plume(),
     ]
     for p in models:
         print("Wrote", p)

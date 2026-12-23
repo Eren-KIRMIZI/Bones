@@ -59,6 +59,15 @@ EFFECT_SPECS: dict[str, dict] = {
         "default_pose": (0.0, 0.0, 0.08),
         "description": "Tactical cyan survey marker beacon and rising motes",
     },
+    "mist_plume": {
+        "model": "VfxMistPlume",
+        "duration": 10.0,
+        "shake": 0.08,
+        "flash": 0.0,
+        "sound": "mist",
+        "default_pose": (8.0, -3.0, 0.2),
+        "description": "Atmospheric rolling mist and layered volumetric smoke bank",
+    },
 }
 
 
