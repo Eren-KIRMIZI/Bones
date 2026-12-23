@@ -12,6 +12,16 @@ from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
 
+def _detect_vmware_gpu() -> bool:
+    for p in Path("/sys/class/drm").glob("card*/device/vendor"):
+        try:
+            if p.read_text(encoding="utf-8").strip().lower() == "0x15ad":
+                return True
+        except Exception:
+            pass
+    return False
+
+
 def generate_launch_description() -> LaunchDescription:
     repo_root = Path(os.environ.get("BONES_ROOT", Path(__file__).resolve().parents[4]))
     # When running from installed share dir, fall back cleanly to cwd if needed
@@ -27,6 +37,9 @@ def generate_launch_description() -> LaunchDescription:
     headless = LaunchConfiguration("headless")
     with_gcs = LaunchConfiguration("with_gcs")
     port = LaunchConfiguration("port")
+    software_gl = os.environ.get("LIBGL_ALWAYS_SOFTWARE")
+    if software_gl is None:
+        software_gl = "1" if _detect_vmware_gpu() else "0"
 
     return LaunchDescription([
         DeclareLaunchArgument("headless", default_value="false", description="Run Gazebo without GUI window"),
@@ -35,6 +48,8 @@ def generate_launch_description() -> LaunchDescription:
 
         SetEnvironmentVariable("GZ_SIM_RESOURCE_PATH", models_dir),
         SetEnvironmentVariable("SDF_PATH", models_dir),
+        # VMware SVGA drops/flickers Ogre2 draw calls; Mesa llvmpipe renders 100% cleanly.
+        SetEnvironmentVariable("LIBGL_ALWAYS_SOFTWARE", software_gl),
 
         ExecuteProcess(
             cmd=["gz", "sim", "-s", "-r", world_file],
