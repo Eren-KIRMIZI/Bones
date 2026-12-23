@@ -156,6 +156,9 @@ class BonesGcsNode(Node):
                 frame = cv2.cvtColor(frame, cv2.COLOR_RGBA2BGR)
             else:
                 return
+            # Skip occasional blank clear-color frames emitted by software Ogre2 on VMs
+            if float(frame.std()) < 10.0:
+                return
             ok, buf = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), 76])
             if ok:
                 with self.state.lock:

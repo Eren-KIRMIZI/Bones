@@ -8,7 +8,7 @@
   <library_effects>
     <effect id="led_w-effect">
       <profile_COMMON><technique sid="common">
-        <lambert><diffuse><color>0.6800 0.7600 0.8400 1</color></diffuse></lambert>
+        <lambert><diffuse><color>0.7800 0.8600 0.9400 1</color></diffuse></lambert>
       </technique></profile_COMMON>
     </effect>
   </library_effects>

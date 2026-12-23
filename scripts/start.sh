@@ -7,13 +7,15 @@ export GZ_SIM_RESOURCE_PATH="$ROOT/assets/models"
 export SDF_PATH="$ROOT/assets/models"
 
 HEADLESS="false"
+WITH_GCS="true"
 PORT="8080"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --headless) HEADLESS="true"; shift ;;
+    --no-gcs) WITH_GCS="false"; shift ;;
     --port) PORT="$2"; shift 2 ;;
-    *) echo "Usage: $0 [--headless] [--port PORT]"; exit 1 ;;
+    *) echo "Usage: $0 [--headless] [--no-gcs] [--port PORT]"; exit 1 ;;
   esac
 done
 
@@ -27,5 +29,5 @@ fi
 source "$ROOT/install/setup.bash"
 set -u
 
-echo "[BONES] Launching simulation (headless=$HEADLESS) and GCS on http://localhost:$PORT"
-exec ros2 launch bones_sim bones_sim.launch.py headless:="$HEADLESS" port:="$PORT"
+echo "[BONES] Launching Gazebo + ROS 2 (headless=$HEADLESS, gcs=$WITH_GCS, port=$PORT)"
+exec ros2 launch bones_sim bones_sim.launch.py headless:="$HEADLESS" with_gcs:="$WITH_GCS" port:="$PORT"

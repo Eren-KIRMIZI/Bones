@@ -100,22 +100,22 @@ def bake_materials(groups: dict[str, Mesh], tex_dir: Path) -> None:
 
     groups["bones_shell"].subdivide(0.075, max_depth=3)
     groups["bones_shell"].bake_from_image(img("antrasite_albedo.png"), "anth",
-                                          levels=10, boost=4.4)
+                                          levels=10, boost=1.6, floor=0.02)
     groups["bones_carbon"].subdivide(0.11, max_depth=2)
     groups["bones_carbon"].bake_from_image(img("carbon_fiber_albedo.png"), "cfib",
-                                           levels=8, boost=4.0)
+                                           levels=8, boost=1.2, floor=0.015)
     groups["bones_metal"].bake_from_image(img("dark_metal_albedo.png"), "mtl",
-                                          levels=8, boost=3.0)
+                                          levels=8, boost=1.9, floor=0.03)
     groups["bones_black"].bake_from_image(img("matte_black_albedo.png"), "blk",
-                                          levels=6, boost=4.2)
-    groups["bones_glass"].set_uniform_material("glass", (0.035, 0.055, 0.075))
+                                          levels=6, boost=1.4, floor=0.015)
+    groups["bones_glass"].set_uniform_material("glass", (0.02, 0.035, 0.05))
     groups["bones_decal"].bake_from_image(img("bones_decal.png"), "stencil",
-                                          levels=6, wrap=False, boost=1.7, rgb=True)
-    groups["bones_led_white"].set_uniform_material("led_w", (0.68, 0.76, 0.84))
-    groups["bones_led_red"].set_uniform_material("led_r", (0.70, 0.10, 0.08))
+                                          levels=6, wrap=False, boost=1.5, rgb=True)
+    groups["bones_led_white"].set_uniform_material("led_w", (0.78, 0.86, 0.94))
+    groups["bones_led_red"].set_uniform_material("led_r", (0.85, 0.12, 0.08))
     for i in range(4):
         groups[f"bones_rotor_{i}"].bake_from_image(img("matte_black_albedo.png"),
-                                                   f"prop{i}", levels=6, boost=6.5)
+                                                   f"prop{i}", levels=6, boost=1.8, floor=0.015)
 
 
 def build_meshes(mesh_dir: Path) -> dict[str, int]:

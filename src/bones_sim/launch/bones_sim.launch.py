@@ -20,14 +20,17 @@ def generate_launch_description() -> LaunchDescription:
 
     models_dir = str(repo_root / "assets" / "models")
     world_file = str(repo_root / "assets" / "worlds" / "bones_base.sdf")
+    gui_cfg = str(repo_root / "config" / "bones_gui.config")
     gcs_dir = str(repo_root / "gcs")
     bridge_cfg = str(repo_root / "src" / "bones_sim" / "config" / "bridge.yaml")
 
     headless = LaunchConfiguration("headless")
+    with_gcs = LaunchConfiguration("with_gcs")
     port = LaunchConfiguration("port")
 
     return LaunchDescription([
         DeclareLaunchArgument("headless", default_value="false", description="Run Gazebo without GUI window"),
+        DeclareLaunchArgument("with_gcs", default_value="true", description="Launch Web Ground Control Station server"),
         DeclareLaunchArgument("port", default_value="8080", description="Ground Control Station HTTP port"),
 
         SetEnvironmentVariable("GZ_SIM_RESOURCE_PATH", models_dir),
@@ -39,7 +42,7 @@ def generate_launch_description() -> LaunchDescription:
             condition=IfCondition(headless),
         ),
         ExecuteProcess(
-            cmd=["gz", "sim", "-r", world_file],
+            cmd=["gz", "sim", "-r", "--gui-config", gui_cfg, world_file],
             output="screen",
             condition=UnlessCondition(headless),
         ),
@@ -76,5 +79,6 @@ def generate_launch_description() -> LaunchDescription:
             name="bones_gcs_server",
             parameters=[{"port": port, "gcs_dir": gcs_dir}],
             output="screen",
+            condition=IfCondition(with_gcs),
         ),
     ])

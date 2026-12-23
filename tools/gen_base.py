@@ -146,7 +146,8 @@ def build_pad(cx: float, cy: float, idx: int) -> Mesh:
     top.grid_quad([(cx - 4.25, cy - 4.25, 0.095), (cx + 4.25, cy - 4.25, 0.095),
                    (cx + 4.25, cy + 4.25, 0.095), (cx - 4.25, cy + 4.25, 0.095)],
                   48, 48, uv_tile=(1.0, 1.0))
-    bake(top, tex, f"pad{idx}top", levels=8, boost=2.3, wrap=False, rgb=True)
+    clip_disc(top, cx, cy, 4.73)
+    bake(top, tex, f"pad{idx}top", levels=8, boost=2.1, wrap=False, rgb=True)
     merge(m, top, "")
 
     hazard = Mesh("haz", uv_scale=3.0)
@@ -626,19 +627,13 @@ def build_world() -> Path:
     </wind>
 
     <scene>
-      <ambient>0.42 0.46 0.52 1</ambient>
-      <background>0.49 0.53 0.58 1</background>
-      <sky>
-        <time>10.5</time><sunrise>6.0</sunrise><sunset>19.0</sunset>
-        <clouds>
-          <speed>0.35</speed><direction>1.2</direction>
-          <humidity>0.95</humidity><mean_size>0.88</mean_size>
-          <ambient>0.54 0.58 0.63 1</ambient>
-        </clouds>
-      </sky>
+      <ambient>0.44 0.48 0.54 1</ambient>
+      <background>0.46 0.50 0.56 1</background>
+      <!-- Note: <sky> is omitted because Gazebo Sim 10 + Ogre2 on VMware SVGA
+           draws the sky dome in front of scene geometry. -->
       <fog>
-        <color>0.49 0.53 0.58 1</color>
-        <type>linear</type><start>16</start><end>115</end>
+        <color>0.46 0.50 0.56 1</color>
+        <type>linear</type><start>22</start><end>125</end>
       </fog>
       <shadows>true</shadows>
       <grid>false</grid>
