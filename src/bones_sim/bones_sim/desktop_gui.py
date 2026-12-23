@@ -1,32 +1,45 @@
-"""Native desktop control GUI for Bones (PySide6 + ROS 2 Lyrical).
+"""Bones Yerel Masaüstü Kontrol Paneli (PySide6 + ROS 2 Lyrical, HD Türkçe Arayüz).
 
-Classic matte-charcoal utility aesthetic inspired by compact game-bot/ops windows:
-- Top-left unit emblem, status bars (Battery / Link / Mission), flight timer
-- Left interactive Citadel Valley minimap (click to draw routes, right-click undo, TopMost)
-- Right tabbed control panel:
-    * Main: ARM/DISARM/TAKEOFF/LAND/RTH/E-STOP + holdable W/A/S/D buttons + keyboard teleop + telemetry
-    * Routes & Auto: Route Saver, saved routes table (Route | Map), Auto Mode settings, START AUTO
-    * Visual FX: Standalone visual-only Gazebo VFX triggers (no weapons/explosives/attack mechanics)
-    * Logs: Timestamped ROS 2 alerts console
+Özellikler:
+- Gerçek Gazebo 3D render'ından alınmış Bones İHA portresi ve gerçekçi üstten vadi haritası
+- Sade, mat antrasit/çelik profesyonel masaüstü tasarım (neon/AI renk geçişleri yok)
+- Detaylı durum çubukları: Batarya (%, V), Bağlantı, GPS, Görev ilerlemesi
+- Etkileşimli hava haritası: sol tık ile rota çiz, sağ tık ile son noktayı sil, canlı koordinat
+- Basılı tutulabilen W/A/S/D, Q/E, +Z/-Z butonları ve pencere geneli klavye kontrolü
+- Otomatik Mod: çizilen/kayıtlı rota, tüm işaret noktaları (MARK-01..04) veya OBS-01 gözlemi
+- Bağımsız görsel efektler (Görsel Efekt sekmesi) — silah, mühimmat veya saldırı mekaniği içermez
 """
 
 from __future__ import annotations
 
 import json
 import math
+import os
 import signal
 import sys
 import threading
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QPointF, Qt, QTimer, Signal
-from PySide6.QtGui import QBrush, QColor, QFont, QKeyEvent, QPainter, QPen, QPolygonF
+from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtGui import (
+    QBrush,
+    QColor,
+    QFont,
+    QKeyEvent,
+    QLinearGradient,
+    QPainter,
+    QPainterPath,
+    QPen,
+    QPixmap,
+    QPolygonF,
+)
 from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
     QCheckBox,
     QDoubleSpinBox,
+    QFrame,
     QGridLayout,
     QGroupBox,
     QHBoxLayout,
@@ -35,7 +48,6 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QMainWindow,
     QPlainTextEdit,
-    QProgressBar,
     QPushButton,
     QRadioButton,
     QSlider,
@@ -58,9 +70,51 @@ from bones_sim import config
 
 ROUTES_PATH = Path.home() / ".local" / "share" / "bones" / "routes.json"
 
+
+def _resolve_ui_assets_dir() -> Path:
+    """Locate assets/ui both in-source and from installed colcon share dir."""
+    candidates = [
+        Path(os.environ.get("BONES_ROOT", "")) / "assets" / "ui",
+        Path(__file__).resolve().parents[4] / "assets" / "ui",
+        Path.cwd() / "assets" / "ui",
+    ]
+    for c in candidates:
+        if (c / "citadel_map.png").exists():
+            return c
+    return candidates[1]
+
+
+UI_ASSETS_DIR = _resolve_ui_assets_dir()
+
+MODE_TR: dict[str, str] = {
+    "DISARMED": "DEVRE DIŞI",
+    "ARMED": "HAZIR",
+    "TAKING_OFF": "KALKIŞ",
+    "HOVERING": "ASKIDA",
+    "MANUAL": "MANUEL",
+    "MISSION": "OTOMATİK",
+    "AUTO_SURVEY": "OTOMATİK",
+    "PAUSED": "DURAKLATILDI",
+    "LANDING": "İNİŞTE",
+    "RTH": "EVE DÖNÜYOR",
+    "EMERGENCY_STOP": "ACİL DUR",
+}
+
+MISSION_TR: dict[str, str] = {
+    "IDLE": "BOŞTA",
+    "CLIMBING": "YÜKSELİYOR",
+    "TRANSIT": "SEYİRDE",
+    "OBSERVING": "GÖZLEM",
+    "MARKING": "İŞARETLİYOR",
+    "RETURNING": "DÖNÜŞTE",
+    "PAUSED": "DURAKLATILDI",
+    "ABORTED": "İPTAL EDİLDİ",
+    "COMPLETED": "TAMAMLANDI",
+}
+
 DEFAULT_ROUTES: dict[str, dict] = {
-    "patrol_marks": {
-        "map": "citadel_valley",
+    "isaret_devriye": {
+        "map": "Kale Vadisi",
         "waypoints": [
             {"id": "MARK-01", "x": 9.5, "y": 8.5, "z": 4.2, "mark": True},
             {"id": "MARK-02", "x": -9.0, "y": 11.0, "z": 4.5, "mark": True},
@@ -68,8 +122,8 @@ DEFAULT_ROUTES: dict[str, dict] = {
             {"id": "MARK-03", "x": 7.5, "y": -6.5, "z": 3.8, "mark": True},
         ],
     },
-    "river_sweep": {
-        "map": "citadel_valley",
+    "nehir_turu": {
+        "map": "Kale Vadisi",
         "waypoints": [
             {"id": "WP-01", "x": 7.5, "y": -6.5, "z": 4.0, "mark": True},
             {"id": "PAD-02", "x": 14.5, "y": -9.5, "z": 4.2, "mark": False},
@@ -77,253 +131,356 @@ DEFAULT_ROUTES: dict[str, dict] = {
             {"id": "WP-04", "x": -2.0, "y": -17.5, "z": 5.0, "mark": True},
         ],
     },
-    "keep_tour": {
-        "map": "citadel_valley",
+    "kale_turu": {
+        "map": "Kale Vadisi",
         "waypoints": [
             {"id": "MARK-04", "x": -5.5, "y": -13.0, "z": 4.2, "mark": True},
             {"id": "WP-02", "x": -11.0, "y": 0.0, "z": 5.5, "mark": True},
             {"id": "MARK-02", "x": -9.0, "y": 11.0, "z": 5.2, "mark": True},
         ],
     },
-    "obs_check": {
-        "map": "citadel_valley",
+    "obs_kontrol": {
+        "map": "Kale Vadisi",
         "waypoints": [
             {"id": "OBS-01", "x": 15.0, "y": 2.5, "z": 3.4, "mark": True},
         ],
     },
 }
 
-DARK_QSS = """
+HD_QSS = """
 QMainWindow, QWidget {
-    background-color: #232528;
-    color: #d6d9dd;
-    font-family: "DejaVu Sans", "Segoe UI", sans-serif;
-    font-size: 11px;
+    background-color: #1f2124;
+    color: #dde1e6;
+    font-family: "Noto Sans", "DejaVu Sans", "Segoe UI", sans-serif;
+    font-size: 11.5px;
 }
 QLabel, QCheckBox, QRadioButton {
     background-color: transparent;
 }
 QGroupBox {
-    background-color: #272a2e;
-    border: 1px solid #3f444b;
-    border-radius: 2px;
-    margin-top: 8px;
-    padding: 8px 6px 6px 6px;
-    font-weight: normal;
-    color: #b8bec6;
+    background-color: #25282c;
+    border: 1px solid #3c4148;
+    border-radius: 3px;
+    margin-top: 9px;
+    padding: 10px 8px 8px 8px;
+    font-weight: 600;
+    color: #c8ced6;
 }
 QGroupBox::title {
     subcontrol-origin: margin;
-    left: 8px;
-    padding: 0 4px;
-    color: #c8cdd4;
+    left: 10px;
+    padding: 0 5px;
+    color: #d2d7de;
 }
 QTabWidget::pane {
-    border: 1px solid #3f444b;
-    background-color: #272a2e;
+    border: 1px solid #3c4148;
+    border-radius: 2px;
+    background-color: #25282c;
     top: -1px;
 }
 QTabBar::tab {
-    background-color: #212326;
-    color: #9aa1aa;
-    border: 1px solid #3a3f46;
+    background-color: #1d1f22;
+    color: #9ba2ac;
+    border: 1px solid #353a41;
     border-bottom: none;
-    padding: 5px 12px;
-    margin-right: 1px;
+    border-top-left-radius: 2px;
+    border-top-right-radius: 2px;
+    padding: 6px 14px;
+    margin-right: 2px;
+    font-weight: 500;
 }
 QTabBar::tab:selected {
-    background-color: #2c3035;
-    color: #e4e7eb;
-    border-top: 2px solid #5a82a6;
+    background-color: #2b2f34;
+    color: #f0f2f5;
+    border-top: 2px solid #5c89b0;
 }
-QTabBar::tab:hover {
-    color: #dfe3e8;
+QTabBar::tab:hover:!selected {
+    color: #dfe4ea;
+    background-color: #23262a;
 }
 QPushButton {
-    background-color: #32363c;
-    color: #dce0e5;
-    border: 1px solid #4a5058;
-    border-radius: 2px;
-    padding: 4px 8px;
-    min-height: 20px;
+    background-color: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #3a3f46, stop:1 #2f3339);
+    color: #e4e8ed;
+    border: 1px solid #4e545d;
+    border-radius: 3px;
+    padding: 5px 10px;
+    min-height: 22px;
+    font-weight: 500;
 }
 QPushButton:hover {
-    background-color: #3d424a;
-    border-color: #606873;
+    background-color: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #444a53, stop:1 #363b42);
+    border-color: #666f7b;
 }
 QPushButton:pressed, QPushButton:checked {
-    background-color: #24272b;
-    border-color: #6d96ba;
+    background-color: #222529;
+    border-color: #6d99bf;
+    color: #ffffff;
 }
 QPushButton#estopBtn {
-    background-color: #5b2625;
-    border-color: #823a38;
-    color: #f3dada;
-    font-weight: bold;
+    background-color: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #6e2f2d, stop:1 #542220);
+    border-color: #934442;
+    color: #f7e4e4;
+    font-weight: 700;
 }
 QPushButton#estopBtn:hover {
-    background-color: #702f2d;
+    background-color: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #823836, stop:1 #632826);
 }
 QPushButton#startAutoBtn {
-    background-color: #2f4354;
-    border-color: #4f7391;
-    color: #e6eff7;
-    font-weight: bold;
-    min-height: 26px;
+    background-color: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #385166, stop:1 #2a3e4f);
+    border-color: #557b9b;
+    color: #eef4fa;
+    font-weight: 700;
+    min-height: 30px;
+    font-size: 12px;
 }
 QPushButton#startAutoBtn:hover {
-    background-color: #3a5368;
+    background-color: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #436078, stop:1 #334b60);
+}
+QPushButton#abortBtn {
+    min-height: 30px;
+    font-weight: 600;
 }
 QLineEdit, QDoubleSpinBox, QPlainTextEdit {
-    background-color: #17191b;
-    color: #dfe2e6;
-    border: 1px solid #41464d;
-    border-radius: 1px;
-    padding: 2px 4px;
+    background-color: #16181a;
+    color: #e2e6eb;
+    border: 1px solid #40464e;
+    border-radius: 2px;
+    padding: 3px 6px;
+}
+QLineEdit:focus, QDoubleSpinBox:focus {
+    border-color: #5c89b0;
 }
 QDoubleSpinBox::up-button, QDoubleSpinBox::down-button {
-    width: 14px;
-    background-color: #32363c;
-    border: 1px solid #4a5058;
+    width: 16px;
+    background-color: #30343a;
+    border: 1px solid #464c54;
 }
 QDoubleSpinBox::up-button:hover, QDoubleSpinBox::down-button:hover {
-    background-color: #3d424a;
+    background-color: #3c4149;
 }
 QTableWidget {
-    background-color: #17191b;
-    alternate-background-color: #1d2023;
-    color: #d6d9dd;
-    border: 1px solid #41464d;
-    gridline-color: #292d32;
-    selection-background-color: #334a5e;
+    background-color: #16181a;
+    alternate-background-color: #1c1f22;
+    color: #dce0e5;
+    border: 1px solid #3f454d;
+    border-radius: 2px;
+    gridline-color: #272b30;
+    selection-background-color: #31495f;
     selection-color: #ffffff;
 }
 QHeaderView::section {
-    background-color: #2c3035;
-    color: #c6cbd2;
-    border: 1px solid #3f444b;
-    padding: 3px 5px;
+    background-color: #2b2f34;
+    color: #cfd5dc;
+    border: 1px solid #3c424a;
+    padding: 4px 6px;
+    font-weight: 600;
 }
 QCheckBox, QRadioButton {
-    color: #c7ccd3;
-    spacing: 5px;
+    color: #cdd3da;
+    spacing: 6px;
 }
 QCheckBox::indicator, QRadioButton::indicator {
-    width: 13px;
-    height: 13px;
-    border: 1px solid #585f68;
-    background-color: #181a1c;
+    width: 14px;
+    height: 14px;
+    border: 1px solid #596069;
+    background-color: #16181a;
+    border-radius: 2px;
 }
 QCheckBox::indicator:checked {
-    background-color: #4278a8;
-    border-color: #6ea3d4;
+    background-color: #467eb0;
+    border-color: #72a7d6;
 }
 QRadioButton::indicator {
     border-radius: 7px;
 }
 QRadioButton::indicator:checked {
-    background-color: #4278a8;
-    border: 2px solid #181a1c;
+    background-color: #467eb0;
+    border: 2px solid #16181a;
 }
 QSlider::groove:horizontal {
-    height: 4px;
-    background: #17191b;
-    border: 1px solid #3c4148;
+    height: 5px;
+    background: #151719;
+    border: 1px solid #3b4047;
+    border-radius: 2px;
+}
+QSlider::sub-page:horizontal {
+    background: #467299;
+    border-radius: 2px;
 }
 QSlider::handle:horizontal {
-    width: 12px;
+    width: 14px;
     margin: -5px 0;
-    background: #5a82a6;
-    border: 1px solid #88aeca;
-    border-radius: 6px;
+    background: #c8d1da;
+    border: 1px solid #4e6d88;
+    border-radius: 7px;
+}
+QSlider::handle:horizontal:hover {
+    background: #e3e9ef;
 }
 """
 
 
-class UnitEmblemWidget(QWidget):
-    """Crisp 56x56 portrait-style emblem for BONES BN-01 (no external image needed)."""
+class StatusBarWidget(QWidget):
+    """HD shaded status bar with subtle sheen, crisp border, and centered text."""
 
-    def __init__(self, parent=None) -> None:
+    def __init__(self, fill_hex: str, text: str, parent=None) -> None:
         super().__init__(parent)
-        self.setFixedSize(58, 58)
-        self.armed = False
+        self.setFixedHeight(19)
+        self._value = 0.0
+        self._color = QColor(fill_hex)
+        self._text = text
 
-    def set_armed(self, armed: bool) -> None:
-        self.armed = armed
+    def set_state(self, value: float, text: str, fill_hex: str | None = None) -> None:
+        self._value = max(0.0, min(100.0, float(value)))
+        self._text = text
+        if fill_hex is not None:
+            self._color = QColor(fill_hex)
         self.update()
 
     def paintEvent(self, event) -> None:
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        # Warm stone-slate frame echoing classic portrait box
-        p.fillRect(self.rect(), QColor("#2a2622"))
-        p.setPen(QPen(QColor("#8c7344" if self.armed else "#565b62"), 2))
-        p.drawRect(1, 1, self.width() - 2, self.height() - 2)
+        r = QRectF(0.5, 0.5, self.width() - 1.0, self.height() - 1.0)
 
-        cx, cy = self.width() / 2.0, self.height() / 2.0
-        # Subtle cross arms in jade-teal
-        p.setPen(QPen(QColor("#3d7c6c"), 4))
-        p.drawLine(QPointF(cx - 16, cy - 16), QPointF(cx + 16, cy + 16))
-        p.drawLine(QPointF(cx - 16, cy + 16), QPointF(cx + 16, cy - 16))
-        # Rotor shrouds in antique bronze
-        p.setBrush(QBrush(QColor("#222428")))
-        p.setPen(QPen(QColor("#c49a45"), 2))
-        for dx, dy in [(-16, -16), (16, -16), (-16, 16), (16, 16)]:
-            p.drawEllipse(QPointF(cx + dx, cy + dy), 6.5, 6.5)
-        # Crimson armored fuselage
-        hull = QPolygonF([
-            QPointF(cx, cy - 11),
-            QPointF(cx + 9, cy - 4),
-            QPointF(cx + 9, cy + 7),
-            QPointF(cx, cy + 11),
-            QPointF(cx - 9, cy + 7),
-            QPointF(cx - 9, cy - 4),
-        ])
-        p.setBrush(QBrush(QColor("#9c2320")))
-        p.setPen(QPen(QColor("#d4b468"), 1.5))
-        p.drawPolygon(hull)
-        # Silver core deck strip
-        p.setBrush(QBrush(QColor("#d0cdd4")))
-        p.setPen(Qt.NoPen)
-        p.drawRect(int(cx - 4), int(cy - 3), 8, 6)
+        # Dark recessed trough
+        p.setBrush(QBrush(QColor("#141618")))
+        p.setPen(QPen(QColor("#3c424a"), 1.0))
+        p.drawRoundedRect(r, 2.5, 2.5)
+
+        # Shaded fill chunk with subtle metallic top highlight
+        if self._value > 0.2:
+            fw = max(4.0, (self.width() - 2.0) * (self._value / 100.0))
+            fr = QRectF(1.0, 1.0, fw, self.height() - 2.0)
+            grad = QLinearGradient(0, fr.top(), 0, fr.bottom())
+            grad.setColorAt(0.0, self._color.lighter(126))
+            grad.setColorAt(0.52, self._color)
+            grad.setColorAt(1.0, self._color.darker(128))
+            p.setBrush(QBrush(grad))
+            p.setPen(Qt.NoPen)
+            p.drawRoundedRect(fr, 2.0, 2.0)
+
+        # Crisp text with subtle dark drop-shadow for high legibility
+        font = QFont("Noto Sans", 8.5, QFont.Bold)
+        p.setFont(font)
+        p.setPen(QColor(0, 0, 0, 200))
+        p.drawText(QRectF(1.0, 1.0, self.width(), self.height()), Qt.AlignCenter, self._text)
+        p.setPen(QColor("#f4f6f9"))
+        p.drawText(QRectF(0.0, 0.0, self.width(), self.height()), Qt.AlignCenter, self._text)
         p.end()
 
 
-class MiniMapWidget(QWidget):
-    """Interactive Citadel Valley minimap for drawing & monitoring autonomous routes."""
+class BonesPortraitWidget(QWidget):
+    """HD portrait displaying the actual 3D Gazebo render of our Bones UAV."""
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.setFixedSize(82, 82)
+        self.armed = False
+        self._pixmap: QPixmap | None = None
+        img_path = UI_ASSETS_DIR / "bones_portrait.png"
+        if img_path.exists():
+            pm = QPixmap(str(img_path))
+            if not pm.isNull():
+                self._pixmap = pm
+
+    def set_armed(self, armed: bool) -> None:
+        if self.armed != armed:
+            self.armed = armed
+            self.update()
+
+    def paintEvent(self, event) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setRenderHint(QPainter.SmoothPixmapTransform)
+
+        rect = QRectF(1.0, 1.0, self.width() - 2.0, self.height() - 2.0)
+        clip = QPainterPath()
+        clip.addRoundedRect(rect, 4.0, 4.0)
+        p.setClipPath(clip)
+
+        if self._pixmap is not None:
+            p.drawPixmap(rect, self._pixmap, QRectF(self._pixmap.rect()))
+        else:
+            p.fillRect(rect, QColor("#2a2622"))
+            p.setPen(QColor("#d2d7de"))
+            p.drawText(rect, Qt.AlignCenter, "BONES")
+
+        # Subtle bottom gradient badge with callsign
+        grad = QLinearGradient(0, self.height() - 22, 0, self.height())
+        grad.setColorAt(0.0, QColor(14, 15, 17, 0))
+        grad.setColorAt(1.0, QColor(14, 15, 17, 215))
+        p.fillRect(QRectF(0, self.height() - 22, self.width(), 22), QBrush(grad))
+        p.setPen(QColor("#f0ece4"))
+        p.setFont(QFont("Noto Sans", 7.5, QFont.Bold))
+        p.drawText(QRectF(4, self.height() - 16, self.width() - 8, 14), Qt.AlignCenter, "BONES · BN-01")
+
+        p.setClipping(False)
+        # Beveled bronze/steel status border
+        border_col = QColor("#b88c42") if self.armed else QColor("#4d545e")
+        p.setPen(QPen(border_col, 2.0))
+        p.setBrush(Qt.NoBrush)
+        p.drawRoundedRect(rect, 4.0, 4.0)
+        p.end()
+
+
+class AerialMiniMapWidget(QWidget):
+    """HD interactive top-down aerial map rendered from the actual Gazebo Citadel Valley."""
 
     route_changed = Signal()
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
-        self.setMinimumSize(250, 265)
+        self.setMinimumSize(316, 316)
         self.setCursor(Qt.CrossCursor)
+        self.setMouseTracking(True)
         self.waypoints: list[dict] = []
         self.telemetry: dict = {}
         self.active_vfx: list[dict] = []
         self.default_alt = 4.2
         self.stay_safe = True
-        self.setToolTip("Sol tık: rota noktası ekle | Sağ tık: son noktayı sil")
+        self.hover_world: tuple[float, float] | None = None
+        self.setToolTip("Sol tık: rota noktası ekle · Sağ tık: son noktayı sil")
 
-    def _transform(self):
-        b = config.BASE_MAP_FEATURES["bounds"]
-        w, h = self.width(), self.height()
-        scale = min(w / (b["xmax"] - b["xmin"]), h / (b["ymax"] - b["ymin"])) * 0.96
-        cx, cy = w / 2.0, h / 2.0
-        return cx, cy, scale
+        self._map_pixmap: QPixmap | None = None
+        map_path = UI_ASSETS_DIR / "citadel_map.png"
+        if map_path.exists():
+            pm = QPixmap(str(map_path))
+            if not pm.isNull():
+                self._map_pixmap = pm
+
+    def _map_rect(self) -> QRectF:
+        # Preserve exact square 1:1 world aspect so coordinates match Gazebo pixel-for-pixel
+        side = min(self.width(), self.height())
+        ox = (self.width() - side) / 2.0
+        oy = (self.height() - side) / 2.0
+        return QRectF(ox, oy, side, side)
 
     def _to_px(self, wx: float, wy: float) -> QPointF:
-        cx, cy, sc = self._transform()
-        return QPointF(cx + wx * sc, cy - wy * sc)
+        b = config.BASE_MAP_FEATURES["bounds"]
+        mr = self._map_rect()
+        nx = (wx - b["xmin"]) / (b["xmax"] - b["xmin"])
+        ny = (b["ymax"] - wy) / (b["ymax"] - b["ymin"])
+        return QPointF(mr.left() + nx * mr.width(), mr.top() + ny * mr.height())
 
     def _to_world(self, px: float, py: float) -> tuple[float, float]:
-        cx, cy, sc = self._transform()
-        wx = (px - cx) / sc
-        wy = -(py - cy) / sc
+        b = config.BASE_MAP_FEATURES["bounds"]
+        mr = self._map_rect()
+        nx = (px - mr.left()) / max(1.0, mr.width())
+        ny = (py - mr.top()) / max(1.0, mr.height())
+        wx = b["xmin"] + nx * (b["xmax"] - b["xmin"])
+        wy = b["ymax"] - ny * (b["ymax"] - b["ymin"])
         if self.stay_safe:
             wx = max(-31.0, min(30.0, wx))
             wy = max(-18.0, min(28.0, wy))
         return round(wx, 1), round(wy, 1)
+
+    def mouseMoveEvent(self, event) -> None:
+        self.hover_world = self._to_world(event.position().x(), event.position().y())
+        self.update()
+
+    def leaveEvent(self, event) -> None:
+        self.hover_world = None
+        self.update()
 
     def mousePressEvent(self, event) -> None:
         if event.button() == Qt.LeftButton:
@@ -341,131 +498,140 @@ class MiniMapWidget(QWidget):
     def paintEvent(self, event) -> None:
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        cx, cy, sc = self._transform()
+        p.setRenderHint(QPainter.SmoothPixmapTransform)
 
-        # Alpine valley grass background
-        p.fillRect(self.rect(), QColor("#364526"))
+        p.fillRect(self.rect(), QColor("#151719"))
+        mr = self._map_rect()
 
-        # Subtle ridge shading border
-        p.setPen(QPen(QColor("#26301b"), 10))
-        p.drawRect(self.rect())
+        # Draw real 3D Gazebo overhead satellite render
+        if self._map_pixmap is not None:
+            p.drawPixmap(mr, self._map_pixmap, QRectF(self._map_pixmap.rect()))
+        else:
+            p.fillRect(mr, QColor("#364526"))
 
-        # Warm sandy fortress courtyard
-        ap = config.BASE_MAP_FEATURES["apron"]
-        p0 = self._to_px(ap["xmin"], ap["ymax"])
-        p1 = self._to_px(ap["xmax"], ap["ymin"])
-        p.fillRect(int(p0.x()), int(p0.y()), int(p1.x() - p0.x()), int(p1.y() - p0.y()), QColor("#6e5e46"))
-        p.setPen(QPen(QColor("#4f4331"), 1))
-        p.drawRect(int(p0.x()), int(p0.y()), int(p1.x() - p0.x()), int(p1.y() - p0.y()))
+        # Subtle tactical coordinate grid (20 m spacing, low opacity so real terrain shines)
+        p.setPen(QPen(QColor(255, 255, 255, 24), 1.0))
+        for coord in (-20, 0, 20):
+            p1 = self._to_px(coord, -44)
+            p2 = self._to_px(coord, 44)
+            p.drawLine(p1, p2)
+            p3 = self._to_px(-44, coord)
+            p4 = self._to_px(44, coord)
+            p.drawLine(p3, p4)
 
-        # Winding south teal river
-        p.setPen(QPen(QColor("#2c5b69"), max(6.0, 9.0 * sc), Qt.SolidLine, Qt.RoundCap))
-        prev = None
-        for x in range(-44, 45, 4):
-            ry = -28.0 + 4.4 * math.sin(x * 0.085 + 0.5)
-            cur = self._to_px(x, ry)
-            if prev is not None:
-                p.drawLine(prev, cur)
-            prev = cur
-
-        # Stone arch bridge across river
-        bp = self._to_px(6.0, -26.0)
-        p.setPen(QPen(QColor("#8c8170"), max(4.0, 3.0 * sc)))
-        p.drawLine(QPointF(bp.x(), bp.y() - 7 * sc), QPointF(bp.x(), bp.y() + 7 * sc))
-
-        # Keep, Pavilions & Obelisk
-        for bl in config.BASE_MAP_FEATURES["buildings"]:
-            tl = self._to_px(bl["x"], bl["y"] + bl["h"])
-            br = self._to_px(bl["x"] + bl["w"], bl["y"])
-            p.fillRect(int(tl.x()), int(tl.y()), max(2, int(br.x() - tl.x())), max(2, int(br.y() - tl.y())),
-                       QColor("#5b3b2c") if "KEEP" in bl["name"] else QColor("#4d4841"))
-            p.setPen(QPen(QColor("#8f7854"), 1))
-            p.drawRect(int(tl.x()), int(tl.y()), max(2, int(br.x() - tl.x())), max(2, int(br.y() - tl.y())))
-
-        # Landing pads
-        for pad in config.BASE_MAP_FEATURES["pads"]:
-            pt = self._to_px(pad["x"], pad["y"])
-            rad = pad["r"] * sc
-            p.setBrush(QBrush(QColor("#4a4339")))
-            p.setPen(QPen(QColor("#c79d44"), 1.6))
-            p.drawEllipse(pt, rad, rad)
-            p.setPen(QColor("#e8dec8"))
-            p.setFont(QFont("DejaVu Sans", 6, QFont.Bold))
-            p.drawText(int(pt.x() - 4), int(pt.y() + 3), "H")
-
-        # Mark medallions & OBS board
-        for mk in config.BASE_MAP_FEATURES["marks"]:
-            pt = self._to_px(mk["x"], mk["y"])
-            rad = max(3.5, mk["r"] * sc)
-            col = QColor("#d94b3b") if mk["id"] == "OBS-01" else QColor("#58a866")
-            p.setBrush(QBrush(col))
-            p.setPen(QPen(QColor("#1e211e"), 1))
-            p.drawEllipse(pt, rad, rad)
-
-        # Active VFX markers
+        # Active VFX pulse rings
         for v in self.active_vfx:
             pt = self._to_px(float(v.get("x", 0)), float(v.get("y", 0)))
-            p.setBrush(Qt.NoBrush)
-            p.setPen(QPen(QColor("#eb9b34"), 2))
-            p.drawEllipse(pt, 9, 9)
+            p.setBrush(QBrush(QColor(235, 155, 52, 40)))
+            p.setPen(QPen(QColor("#f0a03a"), 1.8))
+            p.drawEllipse(pt, 11, 11)
 
-        # Flight trail
+        # Live flight trail with crisp dark backing
         trail = self.telemetry.get("trail", [])
         if len(trail) > 1:
-            p.setPen(QPen(QColor("#69b8d4"), 1.5))
-            for i in range(1, len(trail)):
-                p.drawLine(self._to_px(trail[i - 1][0], trail[i - 1][1]), self._to_px(trail[i][0], trail[i][1]))
+            path = QPainterPath()
+            first = self._to_px(trail[0][0], trail[0][1])
+            path.moveTo(first)
+            for pt_w in trail[1:]:
+                path.lineTo(self._to_px(pt_w[0], pt_w[1]))
+            p.setBrush(Qt.NoBrush)
+            p.setPen(QPen(QColor(0, 0, 0, 120), 3.2))
+            p.drawPath(path)
+            p.setPen(QPen(QColor("#69d2e8"), 1.8))
+            p.drawPath(path)
 
-        # Drawn route path (classic yellow diamonds matching screenshot!)
+        # Drawn autonomous route (crisp shadowed dashed line + golden diamond waypoints)
         if self.waypoints:
             pos = self.telemetry.get("position", {"x": 0.0, "y": 0.0})
-            p.setPen(QPen(QColor("#e5cf52"), 1.4, Qt.DashLine))
             prev = self._to_px(float(pos.get("x", 0.0)), float(pos.get("y", 0.0)))
+            route_path = QPainterPath()
+            route_path.moveTo(prev)
             for wp in self.waypoints:
-                cur = self._to_px(wp["x"], wp["y"])
-                p.drawLine(prev, cur)
-                prev = cur
+                route_path.lineTo(self._to_px(wp["x"], wp["y"]))
+            p.setBrush(Qt.NoBrush)
+            p.setPen(QPen(QColor(0, 0, 0, 165), 3.0, Qt.DashLine))
+            p.drawPath(route_path)
+            p.setPen(QPen(QColor("#f5de62"), 1.7, Qt.DashLine))
+            p.drawPath(route_path)
+
             for idx, wp in enumerate(self.waypoints):
                 pt = self._to_px(wp["x"], wp["y"])
                 dm = QPolygonF([
-                    QPointF(pt.x(), pt.y() - 5),
-                    QPointF(pt.x() + 5, pt.y()),
-                    QPointF(pt.x(), pt.y() + 5),
-                    QPointF(pt.x() - 5, pt.y()),
+                    QPointF(pt.x(), pt.y() - 6.0),
+                    QPointF(pt.x() + 6.0, pt.y()),
+                    QPointF(pt.x(), pt.y() + 6.0),
+                    QPointF(pt.x() - 6.0, pt.y()),
                 ])
-                p.setBrush(QBrush(QColor("#f2de5c")))
-                p.setPen(QPen(QColor("#1e1a0f"), 1))
+                p.setBrush(QBrush(QColor("#f7df59")))
+                p.setPen(QPen(QColor("#1c170b"), 1.3))
                 p.drawPolygon(dm)
-                p.setPen(QColor("#ffffff"))
-                p.setFont(QFont("DejaVu Sans", 6))
-                p.drawText(int(pt.x() + 6), int(pt.y() - 3), str(idx + 1))
 
-        # Bones UAV chevron
+                # Pill label for crisp index readability over roofs or courtyard
+                lbl = str(idx + 1)
+                bx, by = pt.x() + 7, pt.y() - 12
+                p.setBrush(QBrush(QColor(16, 18, 20, 210)))
+                p.setPen(QPen(QColor("#8c7c32"), 0.8))
+                p.drawRoundedRect(QRectF(bx, by, 14 if len(lbl) == 1 else 18, 12), 2.0, 2.0)
+                p.setPen(QColor("#fff7c2"))
+                p.setFont(QFont("Noto Sans", 7.0, QFont.Bold))
+                p.drawText(QRectF(bx, by, 14 if len(lbl) == 1 else 18, 12), Qt.AlignCenter, lbl)
+
+        # Live Bones UAV heading chevron (crisp white-rimmed cyan craft arrow)
         pos = self.telemetry.get("position", {"x": 0.0, "y": 0.0})
         yaw_deg = float(self.telemetry.get("attitude", {}).get("yaw_deg", 25.0))
         dpt = self._to_px(float(pos.get("x", 0.0)), float(pos.get("y", 0.0)))
         p.save()
         p.translate(dpt)
         p.rotate(-yaw_deg)
-        chev = QPolygonF([QPointF(8, 0), QPointF(-6, -5), QPointF(-3, 0), QPointF(-6, 5)])
-        p.setBrush(QBrush(QColor("#4fd4e8")))
-        p.setPen(QPen(QColor("#0e1316"), 1.2))
+        chev = QPolygonF([QPointF(10, 0), QPointF(-7, -6), QPointF(-3.5, 0), QPointF(-7, 6)])
+        p.setBrush(QBrush(QColor("#4ad8f0")))
+        p.setPen(QPen(QColor("#0d1216"), 1.6))
         p.drawPolygon(chev)
         p.restore()
 
-        # Corner frame & label matching screenshot (reset brush so it doesn't fill yellow!)
+        # Subtle HUD badges: North indicator (top-left), scale bar (bottom-right), cursor XY (bottom-left)
+        # Top-left compass badge
+        p.setBrush(QBrush(QColor(16, 18, 20, 205)))
+        p.setPen(QPen(QColor("#525962"), 1.0))
+        p.drawRoundedRect(QRectF(mr.left() + 6, mr.top() + 6, 30, 18), 2.5, 2.5)
+        p.setPen(QColor("#eef2f6"))
+        p.setFont(QFont("Noto Sans", 7.5, QFont.Bold))
+        p.drawText(QRectF(mr.left() + 6, mr.top() + 6, 30, 18), Qt.AlignCenter, "▲ K")
+
+        # Bottom-right 10m scale bar
+        px_per_m = mr.width() / 88.0
+        bar_px = 10.0 * px_per_m
+        sx = mr.right() - bar_px - 10
+        sy = mr.bottom() - 12
+        p.setBrush(QBrush(QColor(16, 18, 20, 195)))
+        p.setPen(Qt.NoPen)
+        p.drawRoundedRect(QRectF(sx - 5, sy - 11, bar_px + 10, 18), 2.5, 2.5)
+        p.setPen(QPen(QColor("#e8edf2"), 1.8))
+        p.drawLine(QPointF(sx, sy), QPointF(sx + bar_px, sy))
+        p.drawLine(QPointF(sx, sy - 3), QPointF(sx, sy + 2))
+        p.drawLine(QPointF(sx + bar_px, sy - 3), QPointF(sx + bar_px, sy + 2))
+        p.setFont(QFont("Noto Sans", 6.8, QFont.Bold))
+        p.drawText(QRectF(sx, sy - 11, bar_px, 10), Qt.AlignCenter, "10 m")
+
+        # Bottom-left live cursor coordinates
+        if self.hover_world is not None:
+            ctext = f"X:{self.hover_world[0]:5.1f}  Y:{self.hover_world[1]:5.1f}"
+            p.setBrush(QBrush(QColor(16, 18, 20, 205)))
+            p.setPen(QPen(QColor("#484f58"), 0.8))
+            p.drawRoundedRect(QRectF(mr.left() + 6, mr.bottom() - 22, 104, 16), 2.5, 2.5)
+            p.setPen(QColor("#d4dbe2"))
+            p.setFont(QFont("DejaVu Sans Mono", 7.0))
+            p.drawText(QRectF(mr.left() + 8, mr.bottom() - 22, 100, 16), Qt.AlignCenter, ctext)
+
+        # Crisp outer frame
         p.setBrush(Qt.NoBrush)
-        p.setPen(QPen(QColor("#4a4f56"), 1))
-        p.drawRect(0, 0, self.width() - 1, self.height() - 1)
-        p.fillRect(4, 4, 18, 16, QColor(20, 22, 24, 190))
-        p.setPen(QColor("#d6d9dd"))
-        p.setFont(QFont("DejaVu Sans", 7, QFont.Bold))
-        p.drawText(9, 15, "M")
+        p.setPen(QPen(QColor("#4a5058"), 1.2))
+        p.drawRect(QRectF(mr.left() + 0.5, mr.top() + 0.5, mr.width() - 1.0, mr.height() - 1.0))
         p.end()
 
 
 class RosBridgeWorker(Node):
-    """Lightweight ROS 2 client running in a background thread for the desktop GUI."""
+    """Masaüstü arayüzü için arka plan ROS 2 iletişim düğümü."""
 
     def __init__(self, on_telem, on_alert, on_vfx) -> None:
         super().__init__("bones_desktop_gui")
@@ -532,10 +698,10 @@ class BonesDesktopWindow(QMainWindow):
     def __init__(self, ros_node: RosBridgeWorker) -> None:
         super().__init__()
         self.ros = ros_node
-        self.setWindowTitle("Bones Control Panel — BN-01")
-        self.resize(840, 495)
-        self.setMinimumSize(780, 460)
-        self.setStyleSheet(DARK_QSS)
+        self.setWindowTitle("Bones Kontrol Paneli — BN-01 (Kale Vadisi)")
+        self.resize(960, 585)
+        self.setMinimumSize(880, 520)
+        self.setStyleSheet(HD_QSS)
 
         self.telemetry: dict = {}
         self.routes: dict[str, dict] = self._load_routes()
@@ -550,13 +716,11 @@ class BonesDesktopWindow(QMainWindow):
         self.sig_alert.connect(self._append_alert)
         self.sig_vfx.connect(self._update_vfx)
 
-        # Continuous manual command timer (10 Hz while WASD button or key is held)
         self._teleop_timer = QTimer(self)
         self._teleop_timer.setInterval(100)
         self._teleop_timer.timeout.connect(self._teleop_tick)
         self._teleop_timer.start()
 
-        # Global event filter so WASD / QE / Space / Shift work regardless of focused button/tab
         self._teleop_keys = {
             Qt.Key_W, Qt.Key_A, Qt.Key_S, Qt.Key_D,
             Qt.Key_Up, Qt.Key_Down, Qt.Key_Left, Qt.Key_Right,
@@ -566,7 +730,7 @@ class BonesDesktopWindow(QMainWindow):
         if app is not None:
             app.installEventFilter(self)
 
-        self._append_alert({"ts": time.time(), "level": "INFO", "message": "Desktop Control Panel online — Citadel Valley"})
+        self._append_alert({"ts": time.time(), "level": "BİLGİ", "message": "Bones Kontrol Paneli hazır — Kale Vadisi"})
 
     def _load_routes(self) -> dict[str, dict]:
         data = {k: dict(v) for k, v in DEFAULT_ROUTES.items()}
@@ -582,7 +746,7 @@ class BonesDesktopWindow(QMainWindow):
     def _save_routes(self) -> None:
         try:
             ROUTES_PATH.parent.mkdir(parents=True, exist_ok=True)
-            ROUTES_PATH.write_text(json.dumps(self.routes, indent=2), encoding="utf-8")
+            ROUTES_PATH.write_text(json.dumps(self.routes, indent=2, ensure_ascii=False), encoding="utf-8")
         except Exception:
             pass
 
@@ -590,229 +754,252 @@ class BonesDesktopWindow(QMainWindow):
         root = QWidget()
         self.setCentralWidget(root)
         outer = QVBoxLayout(root)
-        outer.setContentsMargins(8, 8, 8, 6)
-        outer.setSpacing(6)
+        outer.setContentsMargins(10, 10, 10, 7)
+        outer.setSpacing(7)
 
         body = QHBoxLayout()
-        body.setSpacing(8)
+        body.setSpacing(10)
         outer.addLayout(body, 1)
 
-        # ==================== LEFT COLUMN (Emblem + Bars + Minimap) ====================
+        # ==================== SOL PANEL (Gerçek Bones Portresi + Durum Barları + Hava Haritası)
         self.left_panel = QWidget()
-        self.left_panel.setFixedWidth(262)
+        self.left_panel.setFixedWidth(322)
         left = QVBoxLayout(self.left_panel)
         left.setContentsMargins(0, 0, 0, 0)
-        left.setSpacing(5)
+        left.setSpacing(6)
 
-        self.lbl_header = QLabel("BN-01, BONES | Citadel Valley, STANDBY")
-        self.lbl_header.setStyleSheet("color: #cfd4da; font-size: 11px;")
+        self.lbl_header = QLabel("BN-01 · BONES  |  Kale Vadisi  ·  BEKLEMEDE")
+        self.lbl_header.setStyleSheet("color: #e0e5eb; font-size: 11.5px; font-weight: 700;")
         left.addWidget(self.lbl_header)
 
         unit_row = QHBoxLayout()
-        unit_row.setSpacing(6)
-        self.emblem = UnitEmblemWidget()
-        unit_row.addWidget(self.emblem)
+        unit_row.setSpacing(8)
+        self.portrait = BonesPortraitWidget()
+        unit_row.addWidget(self.portrait)
 
         bars_col = QVBoxLayout()
-        bars_col.setSpacing(2)
-        self.bar_bat = self._make_bar("#b5302c", "BAT 100%")
-        self.bar_link = self._make_bar("#2f5ec4", "LINK 0%")
-        self.bar_msn = self._make_bar("#555a60", "MSN 0%")
+        bars_col.setSpacing(3)
+        self.bar_bat = StatusBarWidget("#b5332f", "Batarya: %100 · 25.2 V")
+        self.bar_bat.set_state(100, "Batarya: %100 · 25.2 V", "#3e8249")
+        self.bar_link = StatusBarWidget("#2e5eb8", "Bağlantı: %0 · BEKLEMEDE")
+        self.bar_gps = StatusBarWidget("#2b7d8f", "GPS: Bekleniyor")
+        self.bar_msn = StatusBarWidget("#525861", "Görev: %0 · BOŞTA")
         bars_col.addWidget(self.bar_bat)
         bars_col.addWidget(self.bar_link)
+        bars_col.addWidget(self.bar_gps)
         bars_col.addWidget(self.bar_msn)
         unit_row.addLayout(bars_col, 1)
         left.addLayout(unit_row)
 
         sub_row = QHBoxLayout()
-        self.lbl_timer = QLabel("Flight: 00:00  |  Mode: DISARMED")
-        self.lbl_timer.setStyleSheet("color: #b4bac2; font-size: 10px;")
-        btn_logs = QPushButton("Logs")
-        btn_logs.setFixedWidth(52)
+        self.lbl_timer = QLabel("Uçuş: 00:00  ·  Mod: DEVRE DIŞI")
+        self.lbl_timer.setStyleSheet("color: #b7bec7; font-size: 10.5px;")
+        btn_logs = QPushButton("Kayıtlar")
+        btn_logs.setFixedSize(70, 24)
+        btn_logs.setStyleSheet("padding: 2px 6px;")
+        btn_logs.setFocusPolicy(Qt.NoFocus)
         btn_logs.clicked.connect(lambda: self.tabs.setCurrentIndex(3))
         sub_row.addWidget(self.lbl_timer, 1)
         sub_row.addWidget(btn_logs)
         left.addLayout(sub_row)
 
-        self.minimap = MiniMapWidget()
+        self.minimap = AerialMiniMapWidget()
         self.minimap.route_changed.connect(self._on_route_changed)
         left.addWidget(self.minimap, 1)
 
-        chk_row1 = QHBoxLayout()
-        self.chk_show_map = QCheckBox("Minimap")
+        chk_row = QHBoxLayout()
+        chk_row.setSpacing(10)
+        self.chk_show_map = QCheckBox("Harita")
         self.chk_show_map.setChecked(True)
         self.chk_show_map.toggled.connect(self.minimap.setVisible)
-        self.chk_stay_safe = QCheckBox("Stay safe")
+        self.chk_stay_safe = QCheckBox("Güvenli Alan")
         self.chk_stay_safe.setChecked(True)
         self.chk_stay_safe.toggled.connect(self._toggle_stay_safe)
-        self.chk_topmost = QCheckBox("TopMost")
+        self.chk_topmost = QCheckBox("Üstte Tut")
         self.chk_topmost.toggled.connect(self._toggle_topmost)
-        chk_row1.addWidget(self.chk_show_map)
-        chk_row1.addWidget(self.chk_stay_safe)
-        chk_row1.addWidget(self.chk_topmost)
-        left.addLayout(chk_row1)
+        chk_row.addWidget(self.chk_show_map)
+        chk_row.addWidget(self.chk_stay_safe)
+        chk_row.addWidget(self.chk_topmost)
+        chk_row.addStretch(1)
+        left.addLayout(chk_row)
 
         body.addWidget(self.left_panel)
 
-        # ==================== RIGHT COLUMN (Tabbed Control Utility) ====================
+        # ==================== SAĞ PANEL (Sekmeli Türkçe Kontrol Merkezi)
         self.tabs = QTabWidget()
-        self.tabs.addTab(self._build_main_tab(), "Main")
-        self.tabs.addTab(self._build_routes_tab(), "Routes && Auto")
-        self.tabs.addTab(self._build_vfx_tab(), "Visual FX")
-        self.tabs.addTab(self._build_logs_tab(), "Logs")
+        self.tabs.addTab(self._build_main_tab(), "Ana Kontrol")
+        self.tabs.addTab(self._build_routes_tab(), "Rotalar ve Oto")
+        self.tabs.addTab(self._build_vfx_tab(), "Görsel Efekt")
+        self.tabs.addTab(self._build_logs_tab(), "Kayıtlar")
         body.addWidget(self.tabs, 1)
 
-        # Footer strip
+        # İnce ayırıcı + alt bilgi çubuğu
+        sep = QFrame()
+        sep.setFrameShape(QFrame.HLine)
+        sep.setStyleSheet("color: #343940;")
+        outer.addWidget(sep)
+
         foot = QHBoxLayout()
-        lbl_left = QLabel("Click minimap to draw route  ·  Right-click to undo  ·  WASD / QE / Space / Shift to fly")
-        lbl_left.setStyleSheet("color: #7d848d; font-size: 10px;")
-        lbl_right = QLabel("Bones Control Panel v2.0 | ROS 2 + Gazebo")
-        lbl_right.setStyleSheet("color: #a4abb3; font-size: 10px;")
+        lbl_left = QLabel("Haritaya tıkla: rota çiz  ·  Sağ tık: geri al  ·  W/A/S/D · Q/E · Space/Shift: uçuş")
+        lbl_left.setStyleSheet("color: #848b95; font-size: 10px;")
+        lbl_right = QLabel("Bones Kontrol Paneli v2.5  |  ROS 2 + Gazebo Sim 10")
+        lbl_right.setStyleSheet("color: #aeb5be; font-size: 10px; font-weight: 500;")
         foot.addWidget(lbl_left, 1)
         foot.addWidget(lbl_right)
         outer.addLayout(foot)
 
-    def _make_bar(self, color: str, text: str) -> QProgressBar:
-        bar = QProgressBar()
-        bar.setRange(0, 100)
-        bar.setValue(0)
-        bar.setFormat(text)
-        bar.setFixedHeight(17)
-        bar.setAlignment(Qt.AlignCenter)
-        bar.setStyleSheet(
-            f"QProgressBar {{ background-color: #16181a; border: 1px solid #3f444b; color: #f2f4f7; font-size: 10px; font-weight: bold; }}"
-            f"QProgressBar::chunk {{ background-color: {color}; }}"
-        )
-        return bar
-
-    # ---------------- Tab 1: Main (Flight Commands + WASD Buttons + Telemetry)
+    # ---------------- Sekme 1: Ana Kontrol
     def _build_main_tab(self) -> QWidget:
         w = QWidget()
         lay = QVBoxLayout(w)
-        lay.setSpacing(8)
+        lay.setContentsMargins(10, 10, 10, 10)
+        lay.setSpacing(9)
 
-        gb_flight = QGroupBox("Flight Commands")
+        gb_flight = QGroupBox("Uçuş Komutları")
         fg = QGridLayout(gb_flight)
-        fg.setSpacing(5)
+        fg.setSpacing(6)
         btns = [
             ("ARM", lambda: self.ros.send_cmd({"action": "ARM"}), 0, 0),
             ("DISARM", lambda: self.ros.send_cmd({"action": "DISARM"}), 0, 1),
-            ("TAKEOFF", lambda: self.ros.send_cmd({"action": "TAKEOFF", "alt": self.spin_alt.value()}), 0, 2),
-            ("LAND", lambda: self.ros.send_cmd({"action": "LAND"}), 0, 3),
-            ("RTH (PAD-01)", lambda: self.ros.send_cmd({"action": "RTH"}), 1, 0),
-            ("PAUSE", self._cmd_pause, 1, 1),
-            ("RESUME", self._cmd_resume, 1, 2),
+            ("KALKIŞ", lambda: self.ros.send_cmd({"action": "TAKEOFF", "alt": self.spin_alt.value()}), 0, 2),
+            ("İNİŞ", lambda: self.ros.send_cmd({"action": "LAND"}), 0, 3),
+            ("EVE DÖN (PAD-01)", lambda: self.ros.send_cmd({"action": "RTH"}), 1, 0),
+            ("DURAKLAT", self._cmd_pause, 1, 1),
+            ("DEVAM ET", self._cmd_resume, 1, 2),
         ]
         for label, fn, r, c in btns:
             b = QPushButton(label)
+            b.setMinimumHeight(28)
             b.setFocusPolicy(Qt.NoFocus)
             b.clicked.connect(fn)
             fg.addWidget(b, r, c)
-        estop = QPushButton("E-STOP")
+        estop = QPushButton("ACİL DUR")
         estop.setObjectName("estopBtn")
+        estop.setMinimumHeight(28)
         estop.setFocusPolicy(Qt.NoFocus)
         estop.clicked.connect(lambda: self.ros.send_cmd({"action": "EMERGENCY_STOP"}))
         fg.addWidget(estop, 1, 3)
         lay.addWidget(gb_flight)
 
-        gb_wasd = QGroupBox("Manual Flight (W / A / S / D Buttons or Keyboard)")
+        gb_wasd = QGroupBox("Manuel Uçuş (W / A / S / D Butonları veya Klavye)")
         wl = QVBoxLayout(gb_wasd)
+        wl.setSpacing(8)
         grid = QGridLayout()
-        grid.setSpacing(5)
+        grid.setSpacing(6)
 
         def make_hold(text: str, vec: tuple[float, float, float, float]) -> QPushButton:
             b = QPushButton(text)
-            b.setMinimumHeight(34)
+            b.setMinimumHeight(40)
             b.setFocusPolicy(Qt.NoFocus)
-            b.setFont(QFont("DejaVu Sans", 10, QFont.Bold))
+            b.setFont(QFont("Noto Sans", 10, QFont.Bold))
             b.pressed.connect(lambda v=vec: self._start_btn_hold(v))
             b.released.connect(self._stop_btn_hold)
             return b
 
-        grid.addWidget(make_hold("Q  ↺", (0, 0, 0, 0.7)), 0, 0)
-        grid.addWidget(make_hold("W  ↑", (1, 0, 0, 0)), 0, 1)
-        grid.addWidget(make_hold("E  ↻", (0, 0, 0, -0.7)), 0, 2)
-        grid.addWidget(make_hold("+Z  UP", (0, 0, 1, 0)), 0, 3)
-        grid.addWidget(make_hold("A  ←", (0, 1, 0, 0)), 1, 0)
-        grid.addWidget(make_hold("S  ↓", (-1, 0, 0, 0)), 1, 1)
-        grid.addWidget(make_hold("D  →", (0, -1, 0, 0)), 1, 2)
-        grid.addWidget(make_hold("-Z  DN", (0, 0, -1, 0)), 1, 3)
+        grid.addWidget(make_hold("Q  ↺  SOL", (0, 0, 0, 0.7)), 0, 0)
+        grid.addWidget(make_hold("W  ↑  İLERİ", (1, 0, 0, 0)), 0, 1)
+        grid.addWidget(make_hold("E  ↻  SAĞ", (0, 0, 0, -0.7)), 0, 2)
+        grid.addWidget(make_hold("+Z  YÜKSEL", (0, 0, 1, 0)), 0, 3)
+        grid.addWidget(make_hold("A  ←  SOL", (0, 1, 0, 0)), 1, 0)
+        grid.addWidget(make_hold("S  ↓  GERİ", (-1, 0, 0, 0)), 1, 1)
+        grid.addWidget(make_hold("D  →  SAĞ", (0, -1, 0, 0)), 1, 2)
+        grid.addWidget(make_hold("-Z  ALÇAL", (0, 0, -1, 0)), 1, 3)
         wl.addLayout(grid)
 
         spd_row = QHBoxLayout()
-        spd_row.addWidget(QLabel("Speed:"))
+        spd_row.addWidget(QLabel("Uçuş Hızı:"))
         self.sld_speed = QSlider(Qt.Horizontal)
         self.sld_speed.setRange(8, 40)
         self.sld_speed.setValue(24)
-        self.lbl_speed = QLabel("2.4 m/s")
-        self.sld_speed.valueChanged.connect(lambda v: self.lbl_speed.setText(f"{v/10.0:.1f} m/s"))
+        self.lbl_speed = QLabel("2.4 m/sn")
+        self.lbl_speed.setMinimumWidth(60)
+        self.lbl_speed.setStyleSheet("font-family: 'DejaVu Sans Mono', monospace; color: #e2e7ed;")
+        self.sld_speed.valueChanged.connect(lambda v: self.lbl_speed.setText(f"{v/10.0:.1f} m/sn"))
         spd_row.addWidget(self.sld_speed, 1)
         spd_row.addWidget(self.lbl_speed)
         wl.addLayout(spd_row)
         lay.addWidget(gb_wasd)
 
-        gb_tel = QGroupBox("Telemetry")
+        gb_tel = QGroupBox("Anlık Telemetri")
         tg = QGridLayout(gb_tel)
-        self.lbl_pos = QLabel("POS: 0.00, 0.00 m")
-        self.lbl_alt = QLabel("ALT AGL: 0.00 m")
-        self.lbl_spd = QLabel("SPEED: 0.00 m/s")
-        self.lbl_hdg = QLabel("HDG: 000°")
-        self.lbl_att = QLabel("R/P: 0.0° / 0.0°")
-        self.lbl_gps = QLabel("GPS: 3D · 14 SAT")
-        self.lbl_wind = QLabel("WIND: 0.0 m/s")
-        self.lbl_motors = QLabel("RPM: 0 | 0 | 0 | 0")
+        tg.setHorizontalSpacing(14)
+        tg.setVerticalSpacing(6)
+        self.lbl_pos = QLabel("KONUM: 0.00, 0.00 m")
+        self.lbl_alt = QLabel("İRTİFA: 0.00 m")
+        self.lbl_spd = QLabel("HIZ: 0.00 m/sn")
+        self.lbl_hdg = QLabel("BAŞ AÇISI: 000°")
+        self.lbl_att = QLabel("YATMA/YUNUS: 0.0° / 0.0°")
+        self.lbl_gps = QLabel("GPS: Bekleniyor")
+        self.lbl_wind = QLabel("RÜZGAR: 0.0 m/sn")
+        self.lbl_bat_det = QLabel("AKIM/VOLT: 1.2 A · 25.2 V")
+        self.lbl_motors = QLabel("MOTOR RPM: 0 | 0 | 0 | 0")
         for idx, lbl in enumerate([
-            self.lbl_pos, self.lbl_alt, self.lbl_spd, self.lbl_hdg,
-            self.lbl_att, self.lbl_gps, self.lbl_wind, self.lbl_motors,
+            self.lbl_pos, self.lbl_alt,
+            self.lbl_spd, self.lbl_hdg,
+            self.lbl_att, self.lbl_gps,
+            self.lbl_wind, self.lbl_bat_det,
         ]):
-            lbl.setStyleSheet("font-family: monospace; color: #d0d5dc;")
+            lbl.setStyleSheet(
+                "font-family: 'DejaVu Sans Mono', monospace; font-size: 11px; "
+                "color: #dce1e8; background-color: #191c1f; border: 1px solid #30353c; "
+                "border-radius: 2px; padding: 4px 7px;"
+            )
             tg.addWidget(lbl, idx // 2, idx % 2)
+        self.lbl_motors.setStyleSheet(
+            "font-family: 'DejaVu Sans Mono', monospace; font-size: 11px; "
+            "color: #dce1e8; background-color: #191c1f; border: 1px solid #30353c; "
+            "border-radius: 2px; padding: 4px 7px;"
+        )
+        tg.addWidget(self.lbl_motors, 4, 0, 1, 2)
         lay.addWidget(gb_tel)
         lay.addStretch(1)
         return w
 
-    # ---------------- Tab 2: Routes & Auto Mode (styled directly after screenshot!)
+    # ---------------- Sekme 2: Rotalar ve Otomatik Mod
     def _build_routes_tab(self) -> QWidget:
         w = QWidget()
         main = QVBoxLayout(w)
-        main.setSpacing(6)
+        main.setContentsMargins(10, 10, 10, 10)
+        main.setSpacing(8)
 
         top = QHBoxLayout()
-        top.setSpacing(6)
+        top.setSpacing(9)
 
-        # Left column: Route Saver + Auto Mode Settings
         left_col = QVBoxLayout()
-        gb_save = QGroupBox("Route Saver")
+        left_col.setSpacing(8)
+        gb_save = QGroupBox("Rota Kaydedici")
         sg = QGridLayout(gb_save)
-        sg.addWidget(QLabel("Route Name:"), 0, 0)
+        sg.setSpacing(6)
+        sg.addWidget(QLabel("Rota Adı:"), 0, 0)
         self.ed_route_name = QLineEdit()
-        self.ed_route_name.setPlaceholderText("e.g. my_survey")
+        self.ed_route_name.setPlaceholderText("ör. devriye_01")
         sg.addWidget(self.ed_route_name, 0, 1)
-        self.btn_record = QPushButton("Record Route")
+        self.btn_record = QPushButton("Kayıt Başlat")
         self.btn_record.setCheckable(True)
         self.btn_record.toggled.connect(self._toggle_record)
         sg.addWidget(self.btn_record, 0, 2)
 
-        btn_add_pos = QPushButton("Add Position")
+        btn_add_pos = QPushButton("Anlık Konumu Ekle")
         btn_add_pos.clicked.connect(self._add_current_pos)
         sg.addWidget(btn_add_pos, 1, 0, 1, 2)
-        btn_save_route = QPushButton("Save Route")
+        btn_save_route = QPushButton("Kaydet")
         btn_save_route.clicked.connect(self._save_current_route)
         sg.addWidget(btn_save_route, 1, 2)
 
-        self.lbl_wp_count = QLabel("0 wp  (click minimap)")
-        self.lbl_wp_count.setStyleSheet("color: #9ba3ad; font-size: 10px;")
+        self.lbl_wp_count = QLabel("0 nokta (haritaya tıkla)")
+        self.lbl_wp_count.setStyleSheet("color: #9ea6b0; font-size: 10.5px;")
         sg.addWidget(self.lbl_wp_count, 2, 0, 1, 2)
-        btn_clear_route = QPushButton("Clear")
+        btn_clear_route = QPushButton("Temizle")
         btn_clear_route.clicked.connect(self._clear_route)
         sg.addWidget(btn_clear_route, 2, 2)
         left_col.addWidget(gb_save)
 
-        gb_auto = QGroupBox("Auto Mode Settings")
+        gb_auto = QGroupBox("Otomatik Mod Ayarları")
         al = QVBoxLayout(gb_auto)
-        self.rb_drawn = QRadioButton("Follow drawn / selected route")
-        self.rb_patrol = QRadioButton("Patrol all mark zones (MARK-01..04)")
-        self.rb_obs = QRadioButton("Inspect OBS-01 board && Return")
+        al.setSpacing(7)
+        self.rb_drawn = QRadioButton("Çizilen / seçilen rotayı takip et")
+        self.rb_patrol = QRadioButton("Tüm işaret noktalarını gez (MARK-01..04)")
+        self.rb_obs = QRadioButton("OBS-01 panosunu incele ve dön")
         self.rb_drawn.setChecked(True)
         grp = QButtonGroup(self)
         for rb in (self.rb_drawn, self.rb_patrol, self.rb_obs):
@@ -820,14 +1007,15 @@ class BonesDesktopWindow(QMainWindow):
             al.addWidget(rb)
 
         params = QHBoxLayout()
-        params.addWidget(QLabel("Alt (m):"))
+        params.addWidget(QLabel("İrtifa (m):"))
         self.spin_alt = QDoubleSpinBox()
         self.spin_alt.setRange(2.0, 18.0)
         self.spin_alt.setValue(4.2)
         self.spin_alt.setSingleStep(0.5)
         self.spin_alt.valueChanged.connect(lambda v: setattr(self.minimap, "default_alt", v))
         params.addWidget(self.spin_alt)
-        params.addWidget(QLabel("Dwell (s):"))
+        params.addSpacing(6)
+        params.addWidget(QLabel("Bekleme (sn):"))
         self.spin_dwell = QDoubleSpinBox()
         self.spin_dwell.setRange(1.5, 15.0)
         self.spin_dwell.setValue(4.0)
@@ -836,21 +1024,22 @@ class BonesDesktopWindow(QMainWindow):
         al.addLayout(params)
 
         opts = QHBoxLayout()
-        self.chk_auto_mark = QCheckBox("Auto Mark")
+        self.chk_auto_mark = QCheckBox("Otomatik İşaretle")
         self.chk_auto_mark.setChecked(True)
-        self.chk_auto_rth = QCheckBox("Auto RTH")
+        self.chk_auto_rth = QCheckBox("Otomatik Eve Dön")
         self.chk_auto_rth.setChecked(True)
         opts.addWidget(self.chk_auto_mark)
         opts.addWidget(self.chk_auto_rth)
+        opts.addStretch(1)
         al.addLayout(opts)
         left_col.addWidget(gb_auto)
 
         top.addLayout(left_col, 3)
 
-        # Right column: Saved Routes Table (Route | Map)
         right_col = QVBoxLayout()
+        right_col.setSpacing(6)
         self.tbl_routes = QTableWidget(0, 2)
-        self.tbl_routes.setHorizontalHeaderLabels(["Route", "Map"])
+        self.tbl_routes.setHorizontalHeaderLabels(["Rota", "Harita"])
         self.tbl_routes.setAlternatingRowColors(True)
         self.tbl_routes.setSelectionBehavior(QTableWidget.SelectRows)
         self.tbl_routes.setEditTriggers(QTableWidget.NoEditTriggers)
@@ -861,29 +1050,29 @@ class BonesDesktopWindow(QMainWindow):
         right_col.addWidget(self.tbl_routes, 1)
 
         rbtns = QHBoxLayout()
-        btn_load = QPushButton("Load")
+        btn_load = QPushButton("Yükle")
         btn_load.clicked.connect(self._load_selected_route)
-        btn_del = QPushButton("Delete")
+        btn_del = QPushButton("Sil")
         btn_del.clicked.connect(self._delete_selected_route)
         rbtns.addWidget(btn_load)
         rbtns.addWidget(btn_del)
         right_col.addLayout(rbtns)
 
-        hint = QLabel("double-click route -> load on minimap")
-        hint.setStyleSheet("color: #7d848d; font-size: 9.5px;")
+        hint = QLabel("Çift tıkla → rotayı haritaya yükle")
+        hint.setStyleSheet("color: #848b95; font-size: 10px;")
         right_col.addWidget(hint)
         top.addLayout(right_col, 2)
 
         main.addLayout(top, 1)
 
-        # Big START AUTO / ABORT bar matching screenshot
         action_row = QHBoxLayout()
-        self.btn_start_auto = QPushButton("Start Auto Mode")
+        action_row.setSpacing(8)
+        self.btn_start_auto = QPushButton("Otomatik Modu Başlat")
         self.btn_start_auto.setObjectName("startAutoBtn")
         self.btn_start_auto.clicked.connect(self._start_auto_mode)
-        btn_abort = QPushButton("Abort / Land")
-        btn_abort.setMinimumHeight(26)
-        btn_abort.setFixedWidth(120)
+        btn_abort = QPushButton("İptal / İn")
+        btn_abort.setObjectName("abortBtn")
+        btn_abort.setFixedWidth(130)
         btn_abort.clicked.connect(lambda: self.ros.send_mission({"action": "ABORT"}))
         action_row.addWidget(self.btn_start_auto, 1)
         action_row.addWidget(btn_abort)
@@ -892,33 +1081,37 @@ class BonesDesktopWindow(QMainWindow):
         self._refresh_routes_table()
         return w
 
-    # ---------------- Tab 3: Standalone Visual FX (non-weapon visual events only)
+    # ---------------- Sekme 3: Bağımsız Görsel Efektler
     def _build_vfx_tab(self) -> QWidget:
         w = QWidget()
         lay = QVBoxLayout(w)
-        note = QLabel("Standalone visual-only simulation effects (no weapon, ammunition, or explosive mechanics).")
-        note.setStyleSheet("color: #9ba3ad; font-size: 10px;")
+        lay.setContentsMargins(10, 10, 10, 10)
+        lay.setSpacing(8)
+
+        note = QLabel("Bağımsız görsel simülasyon efektleri (silah, mühimmat veya patlayıcı mekaniği içermez).")
+        note.setStyleSheet("color: #9ea6b0; font-size: 10.5px;")
         lay.addWidget(note)
 
-        gb = QGroupBox("Cinematic Visual Events")
+        gb = QGroupBox("Sinematik Görsel Efektler")
         g = QGridLayout(gb)
+        g.setSpacing(7)
         fx = [
-            ("LIGHT TRAIL", {"effect": "light_trail", "x": 6.0, "y": -2.0, "z": 4.2, "label": "LIGHT TRAIL"}, 0, 0),
-            ("IMPACT FLARE", {"effect": "impact_flare", "x": 8.0, "y": -4.0, "z": 0.1, "label": "IMPACT FLARE"}, 0, 1),
-            ("MIST PLUME", {"effect": "mist_plume", "x": 8.0, "y": -3.0, "z": 0.2, "label": "MIST PLUME"}, 1, 0),
-            ("CINEMATIC BURST", {"effect": "cinematic_burst", "x": 10.0, "y": 7.0, "z": 0.05, "label": "CINEMATIC BURST"}, 1, 1),
-            ("MARKER PULSE", {"effect": "marker_pulse", "x": 0.0, "y": 0.0, "z": 0.1, "label": "MARKER PULSE"}, 2, 0),
-            ("CLEAR ALL VFX", {"action": "RESET"}, 2, 1),
+            ("IŞIK İZİ", {"effect": "light_trail", "x": 6.0, "y": -2.0, "z": 4.2, "label": "IŞIK İZİ"}, 0, 0),
+            ("PARLAMA FLAŞI", {"effect": "impact_flare", "x": 8.0, "y": -4.0, "z": 0.1, "label": "PARLAMA FLAŞI"}, 0, 1),
+            ("SİS BULUTU", {"effect": "mist_plume", "x": 8.0, "y": -3.0, "z": 0.2, "label": "SİS BULUTU"}, 1, 0),
+            ("SİNEMATİK PATLAMA", {"effect": "cinematic_burst", "x": 10.0, "y": 7.0, "z": 0.05, "label": "SİNEMATİK PATLAMA"}, 1, 1),
+            ("İŞARET DARBESİ", {"effect": "marker_pulse", "x": 0.0, "y": 0.0, "z": 0.1, "label": "İŞARET DARBESİ"}, 2, 0),
+            ("TÜM EFEKTLERİ TEMİZLE", {"action": "RESET"}, 2, 1),
         ]
         for label, payload, r, c in fx:
             b = QPushButton(label)
-            b.setMinimumHeight(30)
+            b.setMinimumHeight(34)
             b.clicked.connect(lambda _=False, pl=payload: self.ros.send_vfx(pl))
             g.addWidget(b, r, c)
         lay.addWidget(gb)
 
         self.tbl_vfx = QTableWidget(0, 3)
-        self.tbl_vfx.setHorizontalHeaderLabels(["Effect", "Position", "Duration"])
+        self.tbl_vfx.setHorizontalHeaderLabels(["Efekt", "Konum (X, Y)", "Süre"])
         self.tbl_vfx.setAlternatingRowColors(True)
         self.tbl_vfx.setEditTriggers(QTableWidget.NoEditTriggers)
         self.tbl_vfx.verticalHeader().setVisible(False)
@@ -928,21 +1121,23 @@ class BonesDesktopWindow(QMainWindow):
         lay.addWidget(self.tbl_vfx, 1)
         return w
 
-    # ---------------- Tab 4: Logs
+    # ---------------- Sekme 4: Sistem Kayıtları
     def _build_logs_tab(self) -> QWidget:
         w = QWidget()
         lay = QVBoxLayout(w)
+        lay.setContentsMargins(10, 10, 10, 10)
+        lay.setSpacing(7)
         self.log_box = QPlainTextEdit()
         self.log_box.setReadOnly(True)
-        self.log_box.setStyleSheet("font-family: monospace; font-size: 10px;")
+        self.log_box.setStyleSheet("font-family: 'DejaVu Sans Mono', monospace; font-size: 10.5px;")
         lay.addWidget(self.log_box, 1)
-        btn = QPushButton("Clear Logs")
-        btn.setFixedWidth(96)
+        btn = QPushButton("Kayıtları Temizle")
+        btn.setFixedWidth(135)
         btn.clicked.connect(self.log_box.clear)
         lay.addWidget(btn, 0, Qt.AlignRight)
         return w
 
-    # ---------------- Actions & Callbacks
+    # ---------------- Eylemler ve Geri Çağırımlar
     def _toggle_topmost(self, checked: bool) -> None:
         self.setWindowFlag(Qt.WindowStaysOnTopHint, checked)
         self.show()
@@ -960,7 +1155,7 @@ class BonesDesktopWindow(QMainWindow):
 
     def _on_route_changed(self) -> None:
         n = len(self.minimap.waypoints)
-        self.lbl_wp_count.setText(f"{n} wp  (right-click undo)" if n else "0 wp  (click minimap)")
+        self.lbl_wp_count.setText(f"{n} nokta (sağ tık geri al)" if n else "0 nokta (haritaya tıkla)")
 
     def _clear_route(self) -> None:
         self.minimap.waypoints.clear()
@@ -979,7 +1174,7 @@ class BonesDesktopWindow(QMainWindow):
 
     def _toggle_record(self, checked: bool) -> None:
         self.recording = checked
-        self.btn_record.setText("Stop Rec" if checked else "Record Route")
+        self.btn_record.setText("Kaydı Durdur" if checked else "Kayıt Başlat")
         if checked:
             pos = self.telemetry.get("position", {"x": 0.0, "y": 0.0})
             self._last_rec_pos = (float(pos.get("x", 0.0)), float(pos.get("y", 0.0)))
@@ -990,19 +1185,19 @@ class BonesDesktopWindow(QMainWindow):
             row = self.tbl_routes.rowCount()
             self.tbl_routes.insertRow(row)
             self.tbl_routes.setItem(row, 0, QTableWidgetItem(name))
-            self.tbl_routes.setItem(row, 1, QTableWidgetItem(str(entry.get("map", "citadel_valley"))))
+            self.tbl_routes.setItem(row, 1, QTableWidgetItem(str(entry.get("map", "Kale Vadisi"))))
 
     def _save_current_route(self) -> None:
         name = self.ed_route_name.text().strip()
         if not name or not self.minimap.waypoints:
             return
         self.routes[name] = {
-            "map": "citadel_valley",
+            "map": "Kale Vadisi",
             "waypoints": [dict(wp) for wp in self.minimap.waypoints],
         }
         self._save_routes()
         self._refresh_routes_table()
-        self._append_alert({"ts": time.time(), "level": "INFO", "message": f"Saved route '{name}' ({len(self.minimap.waypoints)} pts)"})
+        self._append_alert({"ts": time.time(), "level": "BİLGİ", "message": f"'{name}' rotası kaydedildi ({len(self.minimap.waypoints)} nokta)"})
 
     def _load_selected_route(self) -> None:
         row = self.tbl_routes.currentRow()
@@ -1030,18 +1225,18 @@ class BonesDesktopWindow(QMainWindow):
 
     def _start_auto_mode(self) -> None:
         if self.rb_patrol.isChecked():
-            wps = [dict(wp) for wp in DEFAULT_ROUTES["patrol_marks"]["waypoints"]]
-            mname = "Mark Zone Patrol"
+            wps = [dict(wp) for wp in DEFAULT_ROUTES["isaret_devriye"]["waypoints"]]
+            mname = "İşaret Noktası Devriyesi"
         elif self.rb_obs.isChecked():
-            wps = [dict(wp) for wp in DEFAULT_ROUTES["obs_check"]["waypoints"]]
-            mname = "OBS-01 Inspection"
+            wps = [dict(wp) for wp in DEFAULT_ROUTES["obs_kontrol"]["waypoints"]]
+            mname = "OBS-01 İnceleme"
         else:
             if not self.minimap.waypoints:
-                self.minimap.waypoints = [dict(wp) for wp in DEFAULT_ROUTES["patrol_marks"]["waypoints"]]
+                self.minimap.waypoints = [dict(wp) for wp in DEFAULT_ROUTES["isaret_devriye"]["waypoints"]]
                 self._on_route_changed()
                 self.minimap.update()
             wps = [dict(wp) for wp in self.minimap.waypoints]
-            mname = self.ed_route_name.text().strip() or "Custom Route"
+            mname = self.ed_route_name.text().strip() or "Özel Rota"
 
         self.ros.send_mission({
             "action": "START",
@@ -1052,7 +1247,7 @@ class BonesDesktopWindow(QMainWindow):
             "auto_rth": self.chk_auto_rth.isChecked(),
         })
 
-    # ---------------- Manual WASD Button & Keyboard Teleop
+    # ---------------- Manuel Buton ve Klavye Teleop
     def _start_btn_hold(self, vec: tuple[float, float, float, float]) -> None:
         self.held_btn_vec = vec
         self._teleop_tick()
@@ -1080,11 +1275,10 @@ class BonesDesktopWindow(QMainWindow):
                     if not event.isAutoRepeat():
                         if etype == QEvent.KeyPress:
                             self.active_keys.add(key)
-                        else:
-                            if key in self.active_keys:
-                                self.active_keys.discard(key)
-                                if not self.active_keys and self.held_btn_vec is None:
-                                    self.ros.send_manual(0.0, 0.0, 0.0, 0.0)
+                        elif key in self.active_keys:
+                            self.active_keys.discard(key)
+                            if not self.active_keys and self.held_btn_vec is None:
+                                self.ros.send_manual(0.0, 0.0, 0.0, 0.0)
                     return True
         return super().eventFilter(obj, event)
 
@@ -1143,47 +1337,59 @@ class BonesDesktopWindow(QMainWindow):
         if any(abs(c) > 0.01 for c in (vx, vy, vz, wz)):
             self.ros.send_manual(vx, vy, vz, wz)
 
-    # ---------------- Live ROS 2 Telemetry & Alerts
+    # ---------------- Canlı ROS 2 Telemetri ve Uyarılar
     def _update_telemetry(self, t: dict) -> None:
         self.telemetry = t
         online = bool(t.get("sim_connected", False))
-        mode = str(t.get("mode", "DISARMED"))
+        raw_mode = str(t.get("mode", "DISARMED"))
+        mode_tr = MODE_TR.get(raw_mode, raw_mode)
         armed = bool(t.get("armed", False))
-        self.lbl_header.setText(f"BN-01, BONES | Citadel Valley, {'LIVE' if online else 'STANDBY'}")
-        self.emblem.set_armed(armed)
 
-        bat = int(round(float(t.get("battery", {}).get("pct", 100.0))))
-        self.bar_bat.setValue(max(0, min(100, bat)))
-        self.bar_bat.setFormat(f"BAT {bat}%")
-        self.bar_link.setValue(100 if online else 0)
-        self.bar_link.setFormat("LINK 100%" if online else "LINK 0%")
+        self.lbl_header.setText(f"BN-01 · BONES  |  Kale Vadisi  ·  {'CANLI' if online else 'BEKLEMEDE'}")
+        self.portrait.set_armed(armed)
+
+        bat_info = t.get("battery", {}) or {}
+        bat = int(round(float(bat_info.get("pct", 100.0))))
+        bat_v = float(bat_info.get("voltage", 25.2))
+        bat_a = float(bat_info.get("current", 1.2))
+        bat_col = "#3e8249" if bat >= 55 else ("#b8872a" if bat >= 28 else "#b5332f")
+        self.bar_bat.set_state(bat, f"Batarya: %{bat} · {bat_v:.1f} V", bat_col)
+
+        self.bar_link.set_state(100 if online else 0, "Bağlantı: %100 · CANLI" if online else "Bağlantı: %0 · YOK", "#2e62bd")
+
+        gps = t.get("gps", {}) or {}
+        sats = int(gps.get("sats", 0))
+        gps_fix = bool(gps.get("fix", False))
+        gps_pct = min(100, int((sats / 14.0) * 100)) if gps_fix else 0
+        self.bar_gps.set_state(gps_pct, f"GPS: 3D · {sats} Uydu" if gps_fix else "GPS: Sinyal Yok", "#2b7f8c")
 
         msn = t.get("mission", {}) or {}
-        m_status = str(msn.get("status", "IDLE"))
+        raw_m = str(msn.get("status", "IDLE"))
+        m_tr = MISSION_TR.get(raw_m, raw_m)
         wps = msn.get("waypoints", []) or []
         idx = int(msn.get("wp_index", 0) or 0)
-        m_pct = 100 if m_status == "COMPLETED" else (int(min(99, (idx / max(1, len(wps))) * 100)) if wps else 0)
-        self.bar_msn.setValue(m_pct)
-        self.bar_msn.setFormat(f"{m_status} {m_pct}%")
+        m_pct = 100 if raw_m == "COMPLETED" else (int(min(99, (idx / max(1, len(wps))) * 100)) if wps else 0)
+        m_col = "#3e7d52" if raw_m in ("TRANSIT", "OBSERVING", "MARKING", "COMPLETED") else "#555c65"
+        self.bar_msn.set_state(m_pct, f"Görev: %{m_pct} · {m_tr}", m_col)
 
         fs = int(t.get("flight_seconds", 0))
-        self.lbl_timer.setText(f"Flight: {fs//60:02d}:{fs%60:02d}  |  Mode: {mode}")
+        self.lbl_timer.setText(f"Uçuş: {fs//60:02d}:{fs%60:02d}  ·  Mod: {mode_tr}")
 
         pos = t.get("position", {})
         vel = t.get("velocity", {})
         att = t.get("attitude", {})
-        gps = t.get("gps", {})
         wnd = t.get("wind", {})
         rpms = t.get("motors_rpm", [0, 0, 0, 0])
 
-        self.lbl_pos.setText(f"POS: {pos.get('x', 0):.2f}, {pos.get('y', 0):.2f} m")
-        self.lbl_alt.setText(f"ALT AGL: {pos.get('alt_agl', 0):.2f} m")
-        self.lbl_spd.setText(f"SPEED: {vel.get('ground_speed', 0):.2f} m/s")
-        self.lbl_hdg.setText(f"HDG: {int(round(att.get('yaw_deg', 0))):03d}°")
-        self.lbl_att.setText(f"R/P: {att.get('roll_deg', 0):.1f}° / {att.get('pitch_deg', 0):.1f}°")
-        self.lbl_gps.setText(f"GPS: {'3D' if gps.get('fix') else 'NO'} · {gps.get('sats', 0)} SAT")
-        self.lbl_wind.setText(f"WIND: {wnd.get('speed', 0):.1f} m/s")
-        self.lbl_motors.setText("RPM: " + " | ".join(str(int(r)) for r in rpms[:4]))
+        self.lbl_pos.setText(f"KONUM: {pos.get('x', 0):.2f}, {pos.get('y', 0):.2f} m")
+        self.lbl_alt.setText(f"İRTİFA: {pos.get('alt_agl', 0):.2f} m")
+        self.lbl_spd.setText(f"HIZ: {vel.get('ground_speed', 0):.2f} m/sn")
+        self.lbl_hdg.setText(f"BAŞ AÇISI: {int(round(att.get('yaw_deg', 0))):03d}°")
+        self.lbl_att.setText(f"YAT/YUN: {att.get('roll_deg', 0):.1f}° / {att.get('pitch_deg', 0):.1f}°")
+        self.lbl_gps.setText(f"GPS: {'3D KİLİTLİ' if gps_fix else 'YOK'} · {sats} uydu")
+        self.lbl_wind.setText(f"RÜZGAR: {wnd.get('speed', 0):.1f} m/sn")
+        self.lbl_bat_det.setText(f"GÜÇ: {bat_a:.1f} A · {bat_v:.1f} V")
+        self.lbl_motors.setText("MOTOR RPM: " + " | ".join(str(int(r)) for r in rpms[:4]))
 
         if self.recording:
             px, py = float(pos.get("x", 0.0)), float(pos.get("y", 0.0))
@@ -1204,11 +1410,11 @@ class BonesDesktopWindow(QMainWindow):
             self.tbl_vfx.insertRow(r)
             self.tbl_vfx.setItem(r, 0, QTableWidgetItem(str(v.get("label", v.get("effect", "")))))
             self.tbl_vfx.setItem(r, 1, QTableWidgetItem(f"{v.get('x', 0):.1f}, {v.get('y', 0):.1f}"))
-            self.tbl_vfx.setItem(r, 2, QTableWidgetItem(f"{v.get('duration', 0):.1f}s"))
+            self.tbl_vfx.setItem(r, 2, QTableWidgetItem(f"{v.get('duration', 0):.1f} sn"))
 
     def _append_alert(self, a: dict) -> None:
         ts = time.strftime("%H:%M:%S", time.localtime(float(a.get("ts", time.time()))))
-        lvl = str(a.get("level", "INFO"))
+        lvl = str(a.get("level", "BİLGİ"))
         msg = str(a.get("message", ""))
         self.log_box.appendPlainText(f"[{ts}] [{lvl}] {msg}")
 
@@ -1226,7 +1432,6 @@ def main(args=None) -> None:
     win = BonesDesktopWindow(node)
     win_holder.append(win)
 
-    # Graceful shutdown on Ctrl+C / SIGTERM (async-signal-safe flag polled by Qt timer)
     quit_flag = [False]
 
     def _request_quit(*_args) -> None:

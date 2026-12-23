@@ -27,9 +27,9 @@ WAYPOINTS: dict[str, dict] = {
     "MARK-04": {"x": -5.5, "y": -13.0, "z": 4.2, "label": "MARK-04 (Keep Steps)", "kind": "mark"},
 }
 
-# Static map footprint metadata for GCS 2D tactical canvas (metres)
+# Static map footprint metadata for desktop aerial minimap (metres, exact match to assets/ui/citadel_map.png)
 BASE_MAP_FEATURES = {
-    "bounds": {"xmin": -44, "xmax": 44, "ymin": -40, "ymax": 40},
+    "bounds": {"xmin": -44, "xmax": 44, "ymin": -44, "ymax": 44},
     "apron": {"xmin": -32, "xmax": 31, "ymin": -18, "ymax": 29},
     "roads": [
         {"x": -42, "y": -32, "w": 84, "h": 9},
