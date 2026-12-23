@@ -21,4 +21,4 @@ jobs:
       - name: Validate shell launcher
         run: bash -n scripts/start.sh
       - name: Run unit tests (A*, OpenCV vision, config)
-        run: pytest -v tests/test_core.py
+        run: pytest -v tests/test_core.py tests/test_munitions.py

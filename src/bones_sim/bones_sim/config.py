@@ -27,6 +27,12 @@ WAYPOINTS: dict[str, dict] = {
     "MARK-04": {"x": -5.5, "y": -13.0, "z": 4.2, "label": "MARK-04 (Keep Steps)", "kind": "mark"},
 }
 
+# Physical OBS-01 board footprint is x 17.8..19.4 / y 0.3..4.7; its visual
+# centre sits at (18.5, 2.5). The nav waypoint in WAYPOINTS uses a 3.5 m
+# standoff at (15.0, 2.5) for visual observation.
+OBS_01_POSITION = (18.5, 2.5)
+KAMIKAZE_DEFAULT_TARGET = (18.5, 2.5, 2.5)  # x, y, z AGL
+
 # Static map footprint metadata for desktop aerial minimap (metres, exact match to assets/ui/citadel_map.png)
 BASE_MAP_FEATURES = {
     "bounds": {"xmin": -44, "xmax": 44, "ymin": -44, "ymax": 44},

@@ -196,7 +196,7 @@ class BonesMissionManager(Node):
         if self.status in ("IDLE", "PAUSED", "COMPLETED", "ABORTED"):
             return
 
-        if self.flight_mode == "EMERGENCY_STOP":
+        if self.flight_mode in ("EMERGENCY_STOP", "KAMIKAZE", "DETONATED"):
             self._finish("ABORTED")
             return
 

@@ -13,6 +13,8 @@ setup(
         ('share/' + package_name, ['package.xml']),
         (os.path.join('share', package_name, 'launch'), glob('launch/*.py')),
         (os.path.join('share', package_name, 'config'), glob('config/*.yaml')),
+        (os.path.join('share', package_name, 'assets', 'ui'), glob('assets/ui/*')),
+        (os.path.join('share', package_name, 'assets', 'worlds'), glob('assets/worlds/*.sdf')),
     ],
     install_requires=['setuptools'],
     zip_safe=True,

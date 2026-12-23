@@ -111,6 +111,8 @@ MODE_TR: dict[str, str] = {
     "MANUAL": "MANUEL",
     "MISSION": "OTOMATİK",
     "AUTO_SURVEY": "OTOMATİK",
+    "KAMIKAZE": "KAMIKAZE",
+    "DETONATED": "PATLATTI",
     "PAUSED": "DURAKLATILDI",
     "LANDING": "İNİŞTE",
     "RTH": "EVE DÖNÜYOR",
@@ -257,6 +259,25 @@ QPushButton#abortBtn {
     min-height: 30px;
     font-weight: 600;
 }
+QPushButton#fireBtn {
+    background-color: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #8a6a2c, stop:1 #6d5220);
+    border-color: #c9a24a;
+    color: #fff4d6;
+    font-weight: 700;
+}
+QPushButton#fireBtn:hover {
+    background-color: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #a3813a, stop:1 #806428);
+}
+QPushButton#kamikazeBtn {
+    background-color: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #8e2f2c, stop:1 #67201f);
+    border-color: #d9534f;
+    color: #ffeceb;
+    font-weight: 800;
+    min-height: 40px;
+}
+QPushButton#kamikazeBtn:hover {
+    background-color: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #a83b37, stop:1 #7b2825);
+}
 QLineEdit, QDoubleSpinBox, QSpinBox, QPlainTextEdit {
     background-color: #16181a;
     color: #e2e6eb;
@@ -388,6 +409,89 @@ class StatusBarWidget(QWidget):
         p.end()
 
 
+class MagazineWidget(QWidget):
+    """Cephanelik/battaniye benzeri mühimmat göstergesi: dolu ve boş şarjlar."""
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.setFixedHeight(86)
+        self.setMinimumWidth(250)
+        self._ammo = 6
+        self._capacity = 6
+        self._reloading = False
+        self._last_shot_ts = 0.0
+
+    def set_ammo(self, ammo: int, capacity: int, reloading: bool = False) -> None:
+        self._ammo = max(0, int(ammo))
+        self._capacity = max(1, int(capacity))
+        self._reloading = bool(reloading)
+        self.update()
+
+    def register_shot(self) -> None:
+        self._last_shot_ts = time.monotonic()
+        self.update()
+
+    def paintEvent(self, event) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        w, h = self.width(), self.height()
+        p.fillRect(self.rect(), QColor("#141619"))
+
+        body = QRectF(16, 12, w - 32, h - 52)
+        grad = QLinearGradient(0, body.top(), 0, body.bottom())
+        grad.setColorAt(0.0, QColor("#434952"))
+        grad.setColorAt(0.45, QColor("#292d33"))
+        grad.setColorAt(1.0, QColor("#171a1e"))
+        p.setBrush(QBrush(grad))
+        p.setPen(QPen(QColor("#666e79"), 1.2))
+        p.drawRoundedRect(body, 7, 7)
+
+        # Feed lips and top latch make the silhouette read as a real magazine.
+        p.setBrush(QBrush(QColor("#22262b")))
+        p.setPen(QPen(QColor("#59616b"), 1.0))
+        p.drawRoundedRect(QRectF(22, 22, 7, h - 74), 3, 3)
+        p.drawRoundedRect(QRectF(w - 29, 22, 7, h - 74), 3, 3)
+        p.drawRoundedRect(QRectF(w / 2.0 - 16, 8, 32, 10), 3, 3)
+
+        rounds_x0, rounds_x1 = 44.0, w - 40.0
+        rounds_y0, rounds_y1 = 26.0, h - 46.0
+        cols, rows = 3, 2
+        cw = (rounds_x1 - rounds_x0) / cols
+        rh = (rounds_y1 - rounds_y0) / rows
+        for i in range(self._capacity):
+            col, row = i % cols, i // cols
+            cx = rounds_x0 + cw * (col + 0.5)
+            cy = rounds_y0 + rh * (row + 0.5)
+            loaded = i < self._ammo
+            r = min(cw, rh) * 0.30
+            if loaded:
+                p.setBrush(QColor("#c9a24a"))
+                p.setPen(QPen(QColor("#5b4a22"), 1.0))
+                p.drawEllipse(QPointF(cx, cy), r, r)
+                p.setBrush(QColor("#b33a34"))
+                p.drawEllipse(QPointF(cx, cy - r * 0.55), r * 0.46, r * 0.46)
+            else:
+                p.setBrush(QColor("#101216"))
+                p.setPen(QPen(QColor("#4b525b"), 1.0))
+                p.drawEllipse(QPointF(cx, cy), r, r)
+
+        p.setPen(QColor("#e8edf2"))
+        p.setFont(QFont("DejaVu Sans Mono", 9, QFont.Bold))
+        p.drawText(QRectF(16, h - 42, w - 32, 20), Qt.AlignVCenter | Qt.AlignLeft, f"KURŞUN {self._ammo}/{self._capacity}")
+        if self._reloading:
+            p.setBrush(QColor("#467eb0"))
+            p.setPen(Qt.NoPen)
+            p.drawRoundedRect(QRectF(16, h - 22, w - 32, 8), 3, 3)
+
+        if time.monotonic() - self._last_shot_ts < 0.35:
+            age = time.monotonic() - self._last_shot_ts
+            alpha = int(190 * (1.0 - age / 0.35))
+            p.setBrush(QColor(255, 220, 120, max(0, alpha)))
+            p.setPen(Qt.NoPen)
+            p.drawEllipse(QPointF(w / 2.0, h / 2.0), 26.0, 26.0)
+        p.end()
+
+
 class BonesPortraitWidget(QWidget):
     """HD portrait displaying the actual 3D Gazebo render of our Bones UAV."""
 
@@ -446,6 +550,7 @@ class AerialMiniMapWidget(QWidget):
     """HD interactive top-down aerial map rendered from the actual Gazebo Citadel Valley."""
 
     route_changed = Signal()
+    attack_target_changed = Signal(float, float)
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -453,13 +558,14 @@ class AerialMiniMapWidget(QWidget):
         self.setCursor(Qt.CrossCursor)
         self.setMouseTracking(True)
         self.waypoints: list[dict] = []
+        self.attack_target: tuple[float, float] | None = None
         self.telemetry: dict = {}
         self.enemy_alert_active = False
         self.default_alt = 4.2
         self.stay_safe = True
         self.hover_world: tuple[float, float] | None = None
         self._drag_idx: int | None = None
-        self.setToolTip("Sol tık: nokta ekle · Sürükle: taşı · Sağ tık: noktayı sil / geri al")
+        self.setToolTip("Sol tık: nokta ekle · Sürükle: taşı · Sağ tık: noktayı sil / geri al · Shift + sol tık: kamikaze hedefi")
 
         self._map_pixmap: QPixmap | None = None
         map_path = UI_ASSETS_DIR / "citadel_map.png"
@@ -533,6 +639,12 @@ class AerialMiniMapWidget(QWidget):
 
     def mousePressEvent(self, event) -> None:
         px, py = event.position().x(), event.position().y()
+        if event.button() == Qt.LeftButton and (event.modifiers() & Qt.ShiftModifier):
+            wx, wy = self._to_world(px, py)
+            self.attack_target = (wx, wy)
+            self.attack_target_changed.emit(wx, wy)
+            self.update()
+            return
         hit = self._find_wp_at(px, py)
         if event.button() == Qt.LeftButton:
             if hit is not None:
@@ -600,6 +712,20 @@ class AerialMiniMapWidget(QWidget):
             for lx, ly in lidar_pts:
                 lpt = self._to_px(float(lx), float(ly))
                 p.drawEllipse(lpt, 2.3, 2.3)
+
+        # Stylized kamikaze attack target marker
+        if self.attack_target is not None:
+            ax, ay = self._to_px(*self.attack_target)
+            pulse = 0.5 + 0.5 * math.sin(time.monotonic() * 5.0)
+            p.setBrush(QBrush(QColor(232, 56, 56, int(120 + 80 * pulse))))
+            p.setPen(QPen(QColor("#ff9b9b"), 2.0))
+            p.drawEllipse(QPointF(ax, ay), 14 + 5 * pulse, 14 + 5 * pulse)
+            p.setBrush(QBrush(QColor(255, 235, 235, 230)))
+            p.setPen(Qt.NoPen)
+            p.drawLine(QPointF(ax - 20, ay), QPointF(ax - 7, ay))
+            p.drawLine(QPointF(ax + 7, ay), QPointF(ax + 20, ay))
+            p.drawLine(QPointF(ax, ay - 20), QPointF(ax, ay - 7))
+            p.drawLine(QPointF(ax, ay + 7), QPointF(ax, ay + 20))
 
         # Stylized armored soldier markers on minimap (red squares/diamonds)
         for sol in config.BASE_MAP_FEATURES.get("soldiers", []):
@@ -919,6 +1045,9 @@ class CameraHudWidget(QWidget):
         self._detections: list[Detection] = []
         self._det_box: tuple[int, int, int, int, float] | None = None  # Primary OBS-01 box for IBVS
         self._frame_size = (480, 270)
+        self._shot_seq = -1
+        self._shot_flash_start = 0.0
+        self._shot_flash_until = 0.0
 
     def _run_detector(self, qimg: QImage) -> tuple[list[Detection], tuple[int, int, int, int, float] | None]:
         """Run modular OpenCV multi-landmark detector (OBS-01, PAD-H, MARK)."""
@@ -964,6 +1093,12 @@ class CameraHudWidget(QWidget):
 
     def set_telemetry(self, t: dict) -> None:
         self._telemetry = t
+        mun = t.get("munitions") or {}
+        seq = int(mun.get("shot_seq", 0) or 0)
+        if seq > self._shot_seq:
+            self._shot_seq = seq
+            self._shot_flash_start = time.monotonic()
+            self._shot_flash_until = self._shot_flash_start + 0.22
         self.update()
 
     def paintEvent(self, event) -> None:
@@ -1042,6 +1177,26 @@ class CameraHudWidget(QWidget):
             p.setFont(QFont("Noto Sans", 8.5, QFont.Bold))
             p.drawText(QRectF(self.width() - 206, 6, 198, 22), Qt.AlignCenter, alert_txt)
 
+        # Firing tracer: a short, fading streak from the nose toward the primary detection
+        now_p = time.monotonic()
+        if now_p < self._shot_flash_until:
+            age = max(0.0, now_p - self._shot_flash_start)
+            a = max(0.0, 1.0 - age / 0.22)
+            target_det = next((d for d in self._detections if d.label == "OBS-01"), None)
+            if target_det is None and self._detections:
+                target_det = self._detections[0]
+            if target_det is not None and draw_rect is not None:
+                fw, fh = self._frame_size
+                tx = draw_rect.left() + (target_det.x + target_det.w * 0.5) / max(1.0, float(fw)) * draw_rect.width()
+                ty = draw_rect.top() + (target_det.y + target_det.h * 0.5) / max(1.0, float(fh)) * draw_rect.height()
+            else:
+                tx, ty = self.width() / 2.0, self.height() / 2.0
+            p.setPen(QPen(QColor(255, 240, 180, int(230 * a)), 2.0))
+            p.drawLine(QPointF(self.width() / 2.0, self.height() / 2.0), QPointF(tx, ty))
+            p.setBrush(QColor(255, 245, 200, int(240 * a)))
+            p.setPen(Qt.NoPen)
+            p.drawEllipse(QPointF(self.width() / 2.0, self.height() / 2.0), 11.0, 11.0)
+
         # Subtle aviation crosshair overlay
         cx, cy = self.width() / 2.0, self.height() / 2.0
         p.setPen(QPen(QColor(235, 240, 246, 140), 1.1))
@@ -1088,6 +1243,9 @@ class BonesDesktopWindow(QMainWindow):
         self._last_rec_pos = (0.0, 0.0)
         self.active_keys: set[int] = set()
         self.held_btn_vec: tuple[float, float, float, float] | None = None
+        self._last_shot_seq = -1
+        self._last_telem_ts = 0.0
+        self._telem_stale = False
 
         self._build_ui()
 
@@ -1188,6 +1346,7 @@ class BonesDesktopWindow(QMainWindow):
 
         self.minimap = AerialMiniMapWidget()
         self.minimap.route_changed.connect(self._on_route_changed)
+        self.minimap.attack_target_changed.connect(self._on_attack_target_selected)
         left.addWidget(self.minimap, 1)
 
         chk_row = QHBoxLayout()
@@ -1269,7 +1428,67 @@ class BonesDesktopWindow(QMainWindow):
         estop.setFocusPolicy(Qt.NoFocus)
         estop.clicked.connect(lambda: self.ros.send_cmd({"action": "EMERGENCY_STOP"}))
         fg.addWidget(estop, 1, 3)
+        self.btn_auto_main = QPushButton("OTOMATİK MOD\n(otomatik hareket)")
+        self.btn_auto_main.setObjectName("startAutoBtn")
+        self.btn_auto_main.setMinimumHeight(36)
+        self.btn_auto_main.setFocusPolicy(Qt.NoFocus)
+        self.btn_auto_main.clicked.connect(self._toggle_auto_mode)
+        fg.addWidget(self.btn_auto_main, 2, 0, 1, 4)
         lay.addWidget(gb_flight)
+
+        gb_mun = QGroupBox("Mühimmat & Saldırı")
+        mg = QGridLayout(gb_mun)
+        mg.setSpacing(6)
+        self.mag = MagazineWidget()
+        mg.addWidget(self.mag, 0, 0, 2, 1)
+
+        mun_right = QVBoxLayout()
+        mun_right.setSpacing(6)
+        self.btn_fire = QPushButton("KURŞUN SIKMA")
+        self.btn_fire.setObjectName("fireBtn")
+        self.btn_fire.setMinimumHeight(34)
+        self.btn_fire.setFocusPolicy(Qt.NoFocus)
+        self.btn_fire.clicked.connect(self._fire)
+        mun_right.addWidget(self.btn_fire)
+
+        self.btn_reload = QPushButton("DOLDUR / RELOAD")
+        self.btn_reload.setMinimumHeight(26)
+        self.btn_reload.setFocusPolicy(Qt.NoFocus)
+        self.btn_reload.clicked.connect(lambda: self.ros.send_cmd({"action": "RELOAD"}))
+        mun_right.addWidget(self.btn_reload)
+
+        target_row = QHBoxLayout()
+        target_row.addWidget(QLabel("Hedef:"))
+        self.cmb_target = QComboBox()
+        self.cmb_target.addItem("OBS-01 panosu", "obs01")
+        self.cmb_target.addItem("Son rota noktası", "last_wp")
+        self.cmb_target.addItem("Haritada Shift ile seç", "map")
+        self.cmb_target.setFocusPolicy(Qt.NoFocus)
+        target_row.addWidget(self.cmb_target, 1)
+        mun_right.addLayout(target_row)
+
+        self.btn_kamikaze = QPushButton("KAMIKAZE SALDIRI\n(hedefe gidip patlar)")
+        self.btn_kamikaze.setObjectName("kamikazeBtn")
+        self.btn_kamikaze.setFocusPolicy(Qt.NoFocus)
+        self.btn_kamikaze.clicked.connect(self._kamikaze)
+        mun_right.addWidget(self.btn_kamikaze)
+
+        self.lbl_kamikaze = QLabel("KAMIKAZE: HAZIR")
+        self.lbl_kamikaze.setStyleSheet(
+            "font-family: 'DejaVu Sans Mono', monospace; font-size: 10.5px; "
+            "color: #ffdedd; background-color: #191c1f; border: 1px solid #5a2a28; "
+            "border-radius: 2px; padding: 4px 7px;"
+        )
+        mun_right.addWidget(self.lbl_kamikaze)
+        mg.addLayout(mun_right, 0, 1)
+
+        hint_mun = QLabel(
+            "Kurşun sıkma: seçili hedefe mühimmat atar (6 şarjlı, 0.8 sn cooldown). "
+            "Kamikaze: seçili hedefe gidip patlar. Haritada Shift + sol tık ile hedef seçin."
+        )
+        hint_mun.setStyleSheet("color: #8f98a3; font-size: 9.5px;")
+        mg.addWidget(hint_mun, 1, 0, 1, 2)
+        lay.addWidget(gb_mun)
 
         gb_wasd = QGroupBox("Manuel Uçuş (W / A / S / D Butonları veya Klavye)")
         wl = QVBoxLayout(gb_wasd)
@@ -1962,6 +2181,72 @@ img{{width:100%;border-radius:2px}}figcaption{{font-size:11px;color:#9ea6b0;marg
             self._save_routes()
             self._refresh_routes_table()
 
+    def _toggle_auto_mode(self) -> None:
+        msn = self.telemetry.get("mission") or {}
+        status = str(msn.get("status", "IDLE"))
+        if status not in ("IDLE", "COMPLETED", "ABORTED") and msn.get("mission_id"):
+            self.ros.send_mission({"action": "ABORT"})
+            self._append_alert({"ts": time.time(), "level": "UYARI", "message": "Otomatik mod iptal edildi"})
+            return
+
+        if self.minimap.waypoints:
+            wps = [dict(wp) for wp in self.minimap.waypoints]
+            mname = self.ed_route_name.text().strip() or "Özel Otomatik Rota"
+        else:
+            wps = [dict(wp) for wp in DEFAULT_ROUTES["isaret_devriye"]["waypoints"]]
+            mname = "İşaret Noktası Devriyesi"
+
+        self.ros.send_mission({
+            "action": "START",
+            "name": mname,
+            "waypoints": wps,
+            "dwell_sec": self.spin_dwell.value(),
+            "auto_mark": self.chk_auto_mark.isChecked(),
+            "auto_rth": self.chk_auto_rth.isChecked(),
+            "loops": self.spin_loops.value(),
+        })
+        self._append_alert({"ts": time.time(), "level": "BİLGİ", "message": f"Otomatik mod başlatıldı: {mname}"})
+
+    def _selected_attack_target(self) -> tuple[float, float, float] | None:
+        choice = self.cmb_target.currentData()
+        if choice == "obs01":
+            return (float(config.OBS_01_POSITION[0]), float(config.OBS_01_POSITION[1]), 2.5)
+        if choice == "last_wp":
+            wps = self.minimap.waypoints
+            if not wps:
+                wps = (self.telemetry.get("mission") or {}).get("waypoints", []) or []
+            if not wps:
+                self._append_alert({"ts": time.time(), "level": "UYARI", "message": "Hedef için rota noktası yok — önce haritaya tıklayın"})
+                return None
+            wp = wps[-1]
+            return (float(wp["x"]), float(wp["y"]), float(wp.get("z", 4.2)))
+        if choice == "map":
+            if self.minimap.attack_target is None:
+                self._append_alert({"ts": time.time(), "level": "UYARI", "message": "Haritada Shift + sol tık ile kamikaze hedefi seçin"})
+                return None
+            return (float(self.minimap.attack_target[0]), float(self.minimap.attack_target[1]), 2.5)
+        return None
+
+    def _fire(self) -> None:
+        target = self._selected_attack_target()
+        if target is None:
+            return
+        self.ros.send_cmd({"action": "FIRE", "x": target[0], "y": target[1], "z": target[2]})
+
+    def _kamikaze(self) -> None:
+        target = self._selected_attack_target()
+        if target is None:
+            return
+        tx, ty, tz = target
+        self._append_alert({"ts": time.time(), "level": "KRİTİK", "message": f"KAMIKAZE saldırısı başlatılıyor → ({tx:.1f}, {ty:.1f})"})
+        self.ros.send_cmd({"action": "KAMIKAZE", "x": tx, "y": ty, "z": tz})
+
+    def _on_attack_target_selected(self, wx: float, wy: float) -> None:
+        idx = self.cmb_target.findData("map")
+        if idx >= 0:
+            self.cmb_target.setCurrentIndex(idx)
+        self._append_alert({"ts": time.time(), "level": "BİLGİ", "message": f"Kamikaze hedefi seçildi: ({wx:.1f}, {wy:.1f})"})
+
     def _start_auto_mode(self) -> None:
         if self.rb_patrol.isChecked():
             wps = [dict(wp) for wp in DEFAULT_ROUTES["isaret_devriye"]["waypoints"]]
@@ -2030,6 +2315,15 @@ img{{width:100%;border-radius:2px}}figcaption{{font-size:11px;color:#9ea6b0;marg
         super().closeEvent(event)
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
+        if not self._is_text_input_focused() and not event.isAutoRepeat():
+            if event.key() == Qt.Key_F:
+                self._fire()
+                event.accept()
+                return
+            if event.key() == Qt.Key_K:
+                self._kamikaze()
+                event.accept()
+                return
         if self._is_text_input_focused():
             super().keyPressEvent(event)
             return
@@ -2077,9 +2371,19 @@ img{{width:100%;border-radius:2px}}figcaption{{font-size:11px;color:#9ea6b0;marg
         if any(abs(c) > 0.01 for c in (vx, vy, vz, wz)):
             self.ros.send_manual(vx, vy, vz, wz)
 
+        if self._last_telem_ts and (time.monotonic() - self._last_telem_ts) > 5.0:
+            if not self._telem_stale:
+                self._telem_stale = True
+                self._append_alert({"ts": time.time(), "level": "UYARI", "message": "Telemetri bağlantısı koptu — BEKLEMEDE"})
+            self.lbl_header.setText("BN-01 · BONES  |  Kale Vadisi  ·  BEKLEMEDE")
+            self.bar_link.set_state(0, "Bağlantı: %0 · YOK", "#b5332f")
+        else:
+            self._telem_stale = False
+
     # ---------------- Canlı ROS 2 Telemetri ve Uyarılar
     def _update_telemetry(self, t: dict) -> None:
         self.telemetry = t
+        self._last_telem_ts = time.monotonic()
         online = bool(t.get("sim_connected", False))
         raw_mode = str(t.get("mode", "DISARMED"))
         mode_tr = MODE_TR.get(raw_mode, raw_mode)
@@ -2132,6 +2436,34 @@ img{{width:100%;border-radius:2px}}figcaption{{font-size:11px;color:#9ea6b0;marg
         self.lbl_wind.setText(f"RÜZGAR: {wnd.get('speed', 0):.1f} m/sn")
         self.lbl_bat_det.setText(f"GÜÇ: {bat_a:.1f} A · {bat_v:.1f} V")
         self.lbl_motors.setText("MOTOR RPM: " + " | ".join(str(int(r)) for r in rpms[:4]))
+
+        mun = t.get("munitions") or {}
+        self.mag.set_ammo(
+            int(mun.get("ammo", 0) or 0),
+            int(mun.get("capacity", 0) or 0),
+            bool(mun.get("reloading", False)),
+        )
+        shot_seq = int(mun.get("shot_seq", 0) or 0)
+        if shot_seq != self._last_shot_seq:
+            self._last_shot_seq = shot_seq
+            self.mag.register_shot()
+        km_state = str(mun.get("kamikaze_state", "IDLE"))
+        if km_state == "FLYING":
+            self.lbl_kamikaze.setText(
+                f"KAMIKAZE: HEDEYE GİDİYOR ({float(mun.get('kamikaze_elapsed_s', 0.0)):.1f}s)"
+            )
+        elif km_state == "DETONATED":
+            self.lbl_kamikaze.setText("KAMIKAZE: PATLATTI")
+        elif km_state == "CANCELLED":
+            self.lbl_kamikaze.setText("KAMIKAZE: İPTAL")
+        else:
+            self.lbl_kamikaze.setText("KAMIKAZE: HAZIR")
+        if hasattr(self, "btn_auto_main"):
+            mission_status = str((self.telemetry.get("mission") or {}).get("status", "IDLE"))
+            if mission_status not in ("IDLE", "COMPLETED", "ABORTED"):
+                self.btn_auto_main.setText("OTOMATİK MOD\n(iptal etmek için tıkla)")
+            else:
+                self.btn_auto_main.setText("OTOMATİK MOD\n(otomatik hareket)")
 
         # Live Sensors tab readouts + Camera HUD sync
         self.lbl_imu_acc.setText(f"İVME (m/sn²): {imu.get('ax', 0):.2f} | {imu.get('ay', 0):.2f} | {imu.get('az', 9.81):.2f}")
