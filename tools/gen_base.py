@@ -359,10 +359,10 @@ def _camera(name: str, pose: str, fov: float, yaw: float, pitch: float, rate: in
         <pose>0 0 0 0 {pitch} {yaw}</pose>
         <camera>
           <horizontal_fov>{fov}</horizontal_fov>
-          <image><width>640</width><height>360</height><format>R8G8B8</format></image>
+          <image><width>480</width><height>270</height><format>R8G8B8</format></image>
           <clip><near>0.25</near><far>190</far></clip>
         </camera>
-        <always_on>1</always_on>
+        <always_on>0</always_on>
         <update_rate>{rate}</update_rate>
         <topic>/bones/{name}/image</topic>
       </sensor>

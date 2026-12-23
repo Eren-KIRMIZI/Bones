@@ -42,39 +42,45 @@
   gz_type_name: "gz.msgs.Model"
   direction: GZ_TO_ROS
 
-# Cameras
+# Cameras (lazy=true so Gazebo only renders them when GCS or RViz2 subscribes!)
 - ros_topic_name: "/bones/front_camera/image"
   gz_topic_name: "/bones/front_camera/image"
   ros_type_name: "sensor_msgs/msg/Image"
   gz_type_name: "gz.msgs.Image"
   direction: GZ_TO_ROS
+  lazy: true
 
 - ros_topic_name: "/bones/gimbal_camera/image"
   gz_topic_name: "/bones/gimbal_camera/image"
   ros_type_name: "sensor_msgs/msg/Image"
   gz_type_name: "gz.msgs.Image"
   direction: GZ_TO_ROS
+  lazy: true
 
 - ros_topic_name: "/bones/cam_overview/image"
   gz_topic_name: "/bones/cam_overview/image"
   ros_type_name: "sensor_msgs/msg/Image"
   gz_type_name: "gz.msgs.Image"
   direction: GZ_TO_ROS
+  lazy: true
 
 - ros_topic_name: "/bones/cam_pad_closeup/image"
   gz_topic_name: "/bones/cam_pad_closeup/image"
   ros_type_name: "sensor_msgs/msg/Image"
   gz_type_name: "gz.msgs.Image"
   direction: GZ_TO_ROS
+  lazy: true
 
 - ros_topic_name: "/bones/cam_hangar/image"
   gz_topic_name: "/bones/cam_hangar/image"
   ros_type_name: "sensor_msgs/msg/Image"
   gz_type_name: "gz.msgs.Image"
   direction: GZ_TO_ROS
+  lazy: true
 
 - ros_topic_name: "/bones/cam_pad2/image"
   gz_topic_name: "/bones/cam_pad2/image"
   ros_type_name: "sensor_msgs/msg/Image"
   gz_type_name: "gz.msgs.Image"
   direction: GZ_TO_ROS
+  lazy: true

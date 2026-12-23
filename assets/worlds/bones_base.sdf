@@ -99,10 +99,10 @@
         <pose>0 0 0 0 0.34 2.34</pose>
         <camera>
           <horizontal_fov>1.15</horizontal_fov>
-          <image><width>640</width><height>360</height><format>R8G8B8</format></image>
+          <image><width>480</width><height>270</height><format>R8G8B8</format></image>
           <clip><near>0.25</near><far>190</far></clip>
         </camera>
-        <always_on>1</always_on>
+        <always_on>0</always_on>
         <update_rate>4</update_rate>
         <topic>/bones/cam_overview/image</topic>
       </sensor>
@@ -116,10 +116,10 @@
         <pose>0 0 0 0 0.36 2.35</pose>
         <camera>
           <horizontal_fov>1.0</horizontal_fov>
-          <image><width>640</width><height>360</height><format>R8G8B8</format></image>
+          <image><width>480</width><height>270</height><format>R8G8B8</format></image>
           <clip><near>0.25</near><far>190</far></clip>
         </camera>
-        <always_on>1</always_on>
+        <always_on>0</always_on>
         <update_rate>3</update_rate>
         <topic>/bones/cam_pad_closeup/image</topic>
       </sensor>
@@ -133,10 +133,10 @@
         <pose>0 0 0 0 0.02 2.76</pose>
         <camera>
           <horizontal_fov>1.12</horizontal_fov>
-          <image><width>640</width><height>360</height><format>R8G8B8</format></image>
+          <image><width>480</width><height>270</height><format>R8G8B8</format></image>
           <clip><near>0.25</near><far>190</far></clip>
         </camera>
-        <always_on>1</always_on>
+        <always_on>0</always_on>
         <update_rate>1</update_rate>
         <topic>/bones/cam_hangar/image</topic>
       </sensor>
@@ -150,10 +150,10 @@
         <pose>0 0 0 0 0.32 2.25</pose>
         <camera>
           <horizontal_fov>1.1</horizontal_fov>
-          <image><width>640</width><height>360</height><format>R8G8B8</format></image>
+          <image><width>480</width><height>270</height><format>R8G8B8</format></image>
           <clip><near>0.25</near><far>190</far></clip>
         </camera>
-        <always_on>1</always_on>
+        <always_on>0</always_on>
         <update_rate>1</update_rate>
         <topic>/bones/cam_pad2/image</topic>
       </sensor>
