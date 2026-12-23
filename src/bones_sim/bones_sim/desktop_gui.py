@@ -59,6 +59,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QPushButton,
     QRadioButton,
+    QScrollArea,
     QSlider,
     QSpinBox,
     QTableWidget,
@@ -1233,8 +1234,8 @@ class BonesDesktopWindow(QMainWindow):
         super().__init__()
         self.ros = ros_node
         self.setWindowTitle("Bones Kontrol Paneli — BN-01 (Kale Vadisi)")
-        self.resize(960, 585)
-        self.setMinimumSize(880, 520)
+        self.resize(1060, 740)
+        self.setMinimumSize(940, 620)
         self.setStyleSheet(HD_QSS)
 
         self.telemetry: dict = {}
@@ -1428,9 +1429,9 @@ class BonesDesktopWindow(QMainWindow):
         estop.setFocusPolicy(Qt.NoFocus)
         estop.clicked.connect(lambda: self.ros.send_cmd({"action": "EMERGENCY_STOP"}))
         fg.addWidget(estop, 1, 3)
-        self.btn_auto_main = QPushButton("OTOMATİK MOD\n(otomatik hareket)")
+        self.btn_auto_main = QPushButton("OTOMATİK MOD (otomatik hareket)")
         self.btn_auto_main.setObjectName("startAutoBtn")
-        self.btn_auto_main.setMinimumHeight(36)
+        self.btn_auto_main.setMinimumHeight(34)
         self.btn_auto_main.setFocusPolicy(Qt.NoFocus)
         self.btn_auto_main.clicked.connect(self._toggle_auto_mode)
         fg.addWidget(self.btn_auto_main, 2, 0, 1, 4)
@@ -1486,6 +1487,7 @@ class BonesDesktopWindow(QMainWindow):
             "Kurşun sıkma: seçili hedefe mühimmat atar (6 şarjlı, 0.8 sn cooldown). "
             "Kamikaze: seçili hedefe gidip patlar. Haritada Shift + sol tık ile hedef seçin."
         )
+        hint_mun.setWordWrap(True)
         hint_mun.setStyleSheet("color: #8f98a3; font-size: 9.5px;")
         mg.addWidget(hint_mun, 1, 0, 1, 2)
         lay.addWidget(gb_mun)
@@ -1529,6 +1531,7 @@ class BonesDesktopWindow(QMainWindow):
         wl.addLayout(spd_row)
 
         hint_fly = QLabel("İpucu: Önce ARM → KALKIŞ (veya Space / +Z YÜKSEL), ardından bu pencere aktifken W/A/S/D kullanın.")
+        hint_fly.setWordWrap(True)
         hint_fly.setStyleSheet("color: #8f98a3; font-size: 9.8px;")
         wl.addWidget(hint_fly)
         lay.addWidget(gb_wasd)
@@ -1566,7 +1569,12 @@ class BonesDesktopWindow(QMainWindow):
         tg.addWidget(self.lbl_motors, 4, 0, 1, 2)
         lay.addWidget(gb_tel)
         lay.addStretch(1)
-        return w
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        scroll.setWidget(w)
+        return scroll
 
     # ---------------- Sekme 2: Rotalar ve Otomatik Mod
     def _build_routes_tab(self) -> QWidget:

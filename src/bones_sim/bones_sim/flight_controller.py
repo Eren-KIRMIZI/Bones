@@ -662,6 +662,7 @@ class BonesFlightController(Node):
             self.avoidance_active = False
             name, d, _, _ = self._nearest_obstacle_info()
             self.avoidance_nearest = (name, round(d, 2))
+            self._set_enable(False)
             self._publish_zero()
             return
 
