@@ -12,16 +12,6 @@ from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
 
-def _detect_vmware_gpu() -> bool:
-    for p in Path("/sys/class/drm").glob("card*/device/vendor"):
-        try:
-            if p.read_text(encoding="utf-8").strip().lower() == "0x15ad":
-                return True
-        except Exception:
-            pass
-    return False
-
-
 def generate_launch_description() -> LaunchDescription:
     repo_root = Path(os.environ.get("BONES_ROOT", Path(__file__).resolve().parents[4]))
     # When running from installed share dir, fall back cleanly to cwd if needed
@@ -36,28 +26,28 @@ def generate_launch_description() -> LaunchDescription:
 
     headless = LaunchConfiguration("headless")
     with_gcs = LaunchConfiguration("with_gcs")
+    render_engine = LaunchConfiguration("render_engine")
+    qt_platform = LaunchConfiguration("qt_platform")
     port = LaunchConfiguration("port")
-    software_gl = os.environ.get("LIBGL_ALWAYS_SOFTWARE")
-    if software_gl is None:
-        software_gl = "1" if _detect_vmware_gpu() else "0"
 
     return LaunchDescription([
         DeclareLaunchArgument("headless", default_value="false", description="Run Gazebo without GUI window"),
         DeclareLaunchArgument("with_gcs", default_value="true", description="Launch Web Ground Control Station server"),
+        DeclareLaunchArgument("render_engine", default_value="ogre", description="Gazebo render engine (VMware-safe fast default: ogre)"),
+        DeclareLaunchArgument("qt_platform", default_value="xcb", description="Qt platform (xcb = XWayland, stable with OGRE 1)"),
         DeclareLaunchArgument("port", default_value="8080", description="Ground Control Station HTTP port"),
 
+        SetEnvironmentVariable("QT_QPA_PLATFORM", qt_platform),
         SetEnvironmentVariable("GZ_SIM_RESOURCE_PATH", models_dir),
         SetEnvironmentVariable("SDF_PATH", models_dir),
-        # VMware SVGA drops/flickers Ogre2 draw calls; Mesa llvmpipe renders 100% cleanly.
-        SetEnvironmentVariable("LIBGL_ALWAYS_SOFTWARE", software_gl),
 
         ExecuteProcess(
-            cmd=["gz", "sim", "-s", "-r", world_file],
+            cmd=["gz", "sim", "-s", "-r", "--render-engine", render_engine, world_file],
             output="screen",
             condition=IfCondition(headless),
         ),
         ExecuteProcess(
-            cmd=["gz", "sim", "-r", "--gui-config", gui_cfg, world_file],
+            cmd=["gz", "sim", "-r", "--render-engine", render_engine, "--gui-config", gui_cfg, world_file],
             output="screen",
             condition=UnlessCondition(headless),
         ),

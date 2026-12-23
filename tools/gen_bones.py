@@ -1,9 +1,13 @@
-"""Procedural high-detail industrial UAV 'BONES' geometry + SDF assembly.
+"""High-detail industrial UAV 'BONES' (BN-01) — smooth COLLADA geometry + real PBR maps.
 
-Design brief: matte anthracite shell, carbon-fibre arms, four protected motor
-pods, front dark-glass optical eye, underside gimbal camera, restrained LEDs,
-ventilation louvres, service panels, exposed fasteners, BONES deck stencil.
-Real-world manufacturable industrial UAV aesthetic (no toy/sci-fi shapes).
+Designed for Gazebo Sim 10 OGRE 1 (fast hardware rendering, zero quantized mosaic faces):
+- Matte anthracite faceted composite fuselage & avionics spine
+- 2x2 twill carbon-fiber tapered arms with machined aluminum root clamps
+- Shrouded cooled motor pods + balanced 3-blade matte-black rotors
+- Front dark-glass optical eye + dual stereo sensors + underside 2-axis EO/IR gimbal
+- Twin-skid shock-damped carbon landing gear with rubber end-caps
+- Razor-sharp real-textured top-deck BONES stencil decal
+- Full physics, motors, IMU, NavSat GPS, front & gimbal cameras
 """
 
 from __future__ import annotations
@@ -12,16 +16,14 @@ import math
 import os
 from pathlib import Path
 
-from PIL import Image
-
-from mesh_core import Mesh, Vec3, rotate, transform, _add, _sub, _norm, _cross, _dot
+from mesh_core import Mesh, Vec3, transform, _sub, _dot
 
 # Motor centres (X-configuration), metres.
 MOTORS: list[tuple[float, float]] = [
-    (0.48, 0.44),   # front-left
-    (0.48, -0.44),  # front-right
-    (-0.48, 0.44),  # rear-left
-    (-0.48, -0.44), # rear-right
+    (0.48, 0.44),   # 0: front-left  (CCW)
+    (0.48, -0.44),  # 1: front-right (CW)
+    (-0.48, 0.44),  # 2: rear-left   (CW)
+    (-0.48, -0.44), # 3: rear-right  (CCW)
 ]
 
 
@@ -33,23 +35,15 @@ def tapered_beam(
     w1: float,
     h0: float,
     h1: float,
-    chamfer: float = 0.005,
+    chamfer: float = 0.006,
 ) -> None:
-    """Chamfered tapered box beam aligned from p0 to p1 (local X axis)."""
+    """Chamfered octagonal tapered arm beam from p0 to p1."""
     d = _sub(p1, p0)
     length = math.sqrt(_dot(d, d))
     yaw = math.atan2(d[1], d[0])
     pitch = -math.atan2(d[2], math.hypot(d[0], d[1]))
     euler = (0.0, pitch, yaw)
 
-    def oct(w: float, h: float, c: float) -> list[tuple[float, float, float]]:
-        hw, hh = w / 2, h / 2
-        return [
-            (-hw + c, -hh, 0), (hw - c, -hh, 0), (hw, -hh + c, 0), (hw, hh - c, 0),
-            (hw - c, hh, 0), (-hw + c, hh, 0), (-hw, hh - c, 0), (-hw, -hh + c, 0),
-        ]
-
-    # Cross-section in local YZ (profile passed as (y, z)) -> use extrude-like construction
     def sec(x: float, w: float, h: float) -> list[Vec3]:
         hw, hh, c = w / 2, h / 2, min(chamfer, w * 0.25, h * 0.25)
         pts = [
@@ -68,60 +62,10 @@ def tapered_beam(
     mesh._convex_poly(list(reversed(a)), mid)
 
 
-def textured_quad(mesh: Mesh, corners: list[Vec3]) -> None:
-    mesh.quad(corners[0], corners[1], corners[2], corners[3],
-              [(0.0, 1.0), (1.0, 1.0), (1.0, 0.0), (0.0, 0.0)])
-
-
-def subdivided_quad(mesh: Mesh, corners: list[Vec3], nx: int = 64, ny: int = 32) -> None:
-    """Grid tessellation of a planar quad with continuous [0,1] UVs (for baked decals)."""
-    p00, p10, p11, p01 = corners
-
-    def lerp(a: Vec3, b: Vec3, t: float) -> Vec3:
-        return tuple(a[k] * (1 - t) + b[k] * t for k in range(3))
-
-    def point(u: float, v: float) -> Vec3:
-        return lerp(lerp(p00, p10, u), lerp(p01, p11, u), v)
-
-    for j in range(ny):
-        v0, v1 = j / ny, (j + 1) / ny
-        for i in range(nx):
-            u0, u1 = i / nx, (i + 1) / nx
-            mesh.quad(
-                point(u0, v0), point(u1, v0), point(u1, v1), point(u0, v1),
-                [(u0, 1.0 - v0), (u1, 1.0 - v0), (u1, 1.0 - v1), (u0, 1.0 - v1)],
-            )
-
-
-def bake_materials(groups: dict[str, Mesh], tex_dir: Path) -> None:
-    """Bake procedural PBR albedo variation into COLLADA material groups."""
-    def img(name: str):
-        return Image.open(tex_dir / name)
-
-    groups["bones_shell"].subdivide(0.075, max_depth=3)
-    groups["bones_shell"].bake_from_image(img("antrasite_albedo.png"), "anth",
-                                          levels=10, boost=1.6, floor=0.02)
-    groups["bones_carbon"].subdivide(0.11, max_depth=2)
-    groups["bones_carbon"].bake_from_image(img("carbon_fiber_albedo.png"), "cfib",
-                                           levels=8, boost=1.2, floor=0.015)
-    groups["bones_metal"].bake_from_image(img("dark_metal_albedo.png"), "mtl",
-                                          levels=8, boost=1.9, floor=0.03)
-    groups["bones_black"].bake_from_image(img("matte_black_albedo.png"), "blk",
-                                          levels=6, boost=1.4, floor=0.015)
-    groups["bones_glass"].set_uniform_material("glass", (0.02, 0.035, 0.05))
-    groups["bones_decal"].bake_from_image(img("bones_decal.png"), "stencil",
-                                          levels=6, wrap=False, boost=1.5, rgb=True)
-    groups["bones_led_white"].set_uniform_material("led_w", (0.78, 0.86, 0.94))
-    groups["bones_led_red"].set_uniform_material("led_r", (0.85, 0.12, 0.08))
-    for i in range(4):
-        groups[f"bones_rotor_{i}"].bake_from_image(img("matte_black_albedo.png"),
-                                                   f"prop{i}", levels=6, boost=1.8, floor=0.015)
-
-
 def build_meshes(mesh_dir: Path) -> dict[str, int]:
-    shell = Mesh("bones_shell", uv_scale=3.0)
-    carbon = Mesh("bones_carbon", uv_scale=6.0)
-    metal = Mesh("bones_metal", uv_scale=8.0)
+    shell = Mesh("bones_shell", uv_scale=2.2)
+    carbon = Mesh("bones_carbon", uv_scale=5.5)
+    metal = Mesh("bones_metal", uv_scale=6.0)
     black = Mesh("bones_black", uv_scale=4.0)
     glass = Mesh("bones_glass", uv_scale=4.0)
     decal = Mesh("bones_decal", uv_scale=1.0)
@@ -129,261 +73,237 @@ def build_meshes(mesh_dir: Path) -> dict[str, int]:
     led_r = Mesh("bones_led_red", uv_scale=1.0)
     props = [Mesh(f"bones_rotor_{i}", uv_scale=5.0) for i in range(4)]
 
-    # ------------------------------------------------------------------ Fuselage
+    # ------------------------------------------------------------ Main Fuselage
     hull_profile = [
-        (-0.300, -0.135), (-0.245, -0.190), (0.110, -0.190), (0.275, -0.130),
-        (0.340, -0.068), (0.340, 0.068), (0.275, 0.130), (0.110, 0.190),
-        (-0.245, 0.190), (-0.300, 0.135),
+        (-0.320, -0.130), (-0.255, -0.195), (0.115, -0.195), (0.285, -0.135),
+        (0.355, -0.068), (0.355, 0.068), (0.285, 0.135), (0.115, 0.195),
+        (-0.255, 0.195), (-0.320, 0.130),
     ]
-    shell.extrude(hull_profile, -0.055, 0.080, top_inset=0.042, bottom_inset=0.028)
-    # Upper avionics cowl / spine
-    shell.beveled_box((-0.015, 0.0, 0.093), (0.380, 0.205, 0.032), 0.011)
-    # Sloped nose brow above optical eye
-    shell.beveled_box((0.270, 0.0, 0.052), (0.115, 0.155, 0.028), 0.009,
-                      euler=(0.0, math.radians(11), 0.0))
-    # Rear equipment hump
-    shell.beveled_box((-0.245, 0.0, 0.072), (0.075, 0.175, 0.026), 0.008)
-    # Side cheek fairings (stealth faceted plates)
+    shell.extrude(hull_profile, -0.056, 0.082, top_inset=0.045, bottom_inset=0.026)
+    # Top avionics spine cowl
+    shell.beveled_box((-0.015, 0.0, 0.096), (0.390, 0.210, 0.030), 0.012)
+    # Aggressive sloped nose brow over optical eye
+    shell.beveled_box((0.280, 0.0, 0.056), (0.125, 0.160, 0.028), 0.009,
+                      euler=(0.0, math.radians(12), 0.0))
+    # Rear electronics deck + twin stub antennas (GNSS / datalink)
+    shell.beveled_box((-0.255, 0.0, 0.074), (0.080, 0.180, 0.028), 0.008)
     for sy in (-1, 1):
-        shell.beveled_box((0.045, sy * 0.183, 0.015), (0.255, 0.024, 0.072), 0.006,
-                          euler=(0.0, 0.0, sy * math.radians(4)))
-        # Ventilation backing recess + 6 angled louvre slats
-        black.box((-0.065, sy * 0.194, 0.045), (0.125, 0.006, 0.052))
+        black.cylinder((-0.255, sy * 0.068, 0.125), 0.006, 0.085, segments=10)
+        metal.cylinder((-0.255, sy * 0.068, 0.090), 0.012, 0.016, segments=10)
+    # Top GNSS puck on raised mast
+    metal.cylinder((-0.185, 0.0, 0.118), 0.010, 0.030, segments=10)
+    black.cylinder((-0.185, 0.0, 0.136), 0.028, 0.014, segments=18)
+    metal.ring((-0.185, 0.0, 0.136), 0.030, 0.026, 0.008, segments=18)
+
+    # Side cheek armour plates + cooling louvres + service bolts
+    for sy in (-1, 1):
+        shell.beveled_box((0.045, sy * 0.188, 0.016), (0.265, 0.026, 0.076), 0.006,
+                          euler=(0.0, 0.0, sy * math.radians(3.5)))
+        black.box((-0.070, sy * 0.200, 0.044), (0.125, 0.008, 0.052))
         for k in range(6):
-            x = -0.116 + k * 0.020
-            metal.box((x, sy * 0.198, 0.045), (0.008, 0.010, 0.050),
+            metal.box((-0.120 + k * 0.020, sy * 0.205, 0.044), (0.008, 0.010, 0.048),
                       euler=(math.radians(22), 0.0, 0.0))
-        # Service panel seam line and bolts
-        metal.box((0.105, sy * 0.196, -0.020), (0.065, 0.003, 0.003))
-        for bx in (0.080, 0.130):
-            metal.hex_bolt((bx, sy * 0.196, -0.038), radius=0.004, height=0.003,
+        metal.box((0.105, sy * 0.202, -0.020), (0.072, 0.004, 0.004))
+        for bx in (0.078, 0.132):
+            metal.hex_bolt((bx, sy * 0.202, -0.038), radius=0.0045, height=0.004,
                            euler=(math.pi / 2, 0, 0))
 
-    # Underbody battery bay + latches
-    shell.beveled_box((-0.025, 0.0, -0.070), (0.310, 0.220, 0.044), 0.008)
-    black.box((-0.025, 0.0, -0.093), (0.245, 0.170, 0.004))  # panel gap / gasket
-    shell.beveled_box((-0.025, 0.0, -0.097), (0.235, 0.160, 0.008), 0.003)
-    for bx in (-0.125, 0.075):
-        for by in (-0.072, 0.072):
-            metal.hex_bolt((bx, by, -0.102), radius=0.005, height=0.004,
-                           euler=(math.pi, 0, 0))
-    for by in (-0.105, 0.105):
-        metal.beveled_box((-0.025, by, -0.076), (0.045, 0.012, 0.026), 0.003)
+    # Underbody battery bay & quick-release latches
+    shell.beveled_box((-0.030, 0.0, -0.072), (0.315, 0.222, 0.044), 0.009)
+    black.box((-0.030, 0.0, -0.095), (0.250, 0.174, 0.005))
+    shell.beveled_box((-0.030, 0.0, -0.099), (0.240, 0.164, 0.008), 0.003)
+    for bx in (-0.130, 0.070):
+        for by in (-0.074, 0.074):
+            metal.hex_bolt((bx, by, -0.104), radius=0.005, height=0.004, euler=(math.pi, 0, 0))
+    for by in (-0.108, 0.108):
+        metal.beveled_box((-0.030, by, -0.076), (0.048, 0.013, 0.028), 0.003)
 
-    # Top maintenance panel + BONES stencil plate
-    decal_z = 0.110
-    subdivided_quad(decal, [
-        (-0.145, -0.072, decal_z), (0.125, -0.072, decal_z),
-        (0.125, 0.072, decal_z), (-0.145, 0.072, decal_z),
-    ], nx=64, ny=32)
-    for bx in (-0.165, 0.145):
+    # Top maintenance stencil plate (1 crisp UV-mapped quad — raised cleanly above spine!)
+    decal.quad(
+        (-0.148, -0.076, 0.1145), (0.138, -0.076, 0.1145),
+        (0.138, 0.076, 0.1145), (-0.148, 0.076, 0.1145),
+        [(0.0, 1.0), (1.0, 1.0), (1.0, 0.0), (0.0, 0.0)],
+    )
+    for bx in (-0.165, 0.155):
         for by in (-0.095, 0.095):
-            metal.hex_bolt((bx, by, 0.109), radius=0.0045, height=0.003)
-    # Rear cooling grille on top
-    black.box((-0.245, 0.0, 0.086), (0.048, 0.130, 0.004))
+            metal.hex_bolt((bx, by, 0.111), radius=0.0048, height=0.003)
+    # Rear cooling exhaust grille
+    black.box((-0.255, 0.0, 0.089), (0.050, 0.132, 0.004))
     for k in range(5):
-        metal.box((-0.263 + k * 0.009, 0.0, 0.089), (0.004, 0.122, 0.003))
+        metal.box((-0.273 + k * 0.009, 0.0, 0.092), (0.004, 0.124, 0.003))
 
-    # -------------------------------------------------------- Front optical "eye"
-    # Central dark-glass sensor module with machined bezel
-    metal.ring((0.338, 0.0, 0.005), 0.048, 0.036, 0.022, segments=28,
+    # ------------------------------------------------------- Front Optical "Eye"
+    metal.ring((0.352, 0.0, 0.005), 0.052, 0.038, 0.024, segments=28,
                euler=(0.0, math.pi / 2, 0.0))
-    metal.cylinder((0.326, 0.0, 0.005), 0.036, 0.018, segments=28,
+    metal.cylinder((0.340, 0.0, 0.005), 0.038, 0.018, segments=28,
                    euler=(0.0, math.pi / 2, 0.0))
-    glass.cylinder((0.347, 0.0, 0.005), 0.034, 0.006, segments=28,
+    glass.cylinder((0.362, 0.0, 0.005), 0.036, 0.006, segments=28,
                    euler=(0.0, math.pi / 2, 0.0))
-    metal.ring((0.351, 0.0, 0.005), 0.037, 0.032, 0.003, segments=28,
+    metal.ring((0.366, 0.0, 0.005), 0.039, 0.034, 0.004, segments=28,
                euler=(0.0, math.pi / 2, 0.0))
-    # Two smaller forward optical / rangefinder sensors
+    # Dual stereo forward sensors
     for sy in (-1, 1):
-        metal.ring((0.298, sy * 0.095, 0.040), 0.018, 0.012, 0.012, segments=20,
+        metal.ring((0.308, sy * 0.098, 0.042), 0.020, 0.013, 0.014, segments=20,
                    euler=(0.0, math.pi / 2, 0.0))
-        glass.cylinder((0.305, sy * 0.095, 0.040), 0.011, 0.004, segments=20,
+        glass.cylinder((0.316, sy * 0.098, 0.042), 0.012, 0.004, segments=20,
                        euler=(0.0, math.pi / 2, 0.0))
-    # Subtle white forward status LED slit
-    led_w.box((0.343, 0.0, -0.040), (0.004, 0.046, 0.005))
-    led_r.box((-0.302, 0.0, 0.042), (0.004, 0.038, 0.005))
+    # Crisp restrained LED strips
+    led_w.box((0.358, 0.0, -0.040), (0.005, 0.056, 0.006))
+    led_r.box((-0.322, 0.0, 0.042), (0.005, 0.048, 0.006))
 
-    # ------------------------------------------------------- Underside 2-axis gimbal
-    # Vibration-isolated mount plate
-    metal.beveled_box((0.175, 0.0, -0.084), (0.105, 0.105, 0.014), 0.004)
-    for bx in (0.135, 0.215):
-        for by in (-0.038, 0.038):
-            black.cylinder((bx, by, -0.094), 0.007, 0.008, segments=12)
-    # Yoke arms
+    # ---------------------------------------------------- Underside EO/IR Gimbal
+    metal.beveled_box((0.180, 0.0, -0.086), (0.110, 0.110, 0.014), 0.004)
+    for bx in (0.138, 0.222):
+        for by in (-0.040, 0.040):
+            black.cylinder((bx, by, -0.096), 0.008, 0.010, segments=12)
     for sy in (-1, 1):
-        metal.beveled_box((0.180, sy * 0.056, -0.130), (0.016, 0.010, 0.078), 0.003)
-        metal.hex_bolt((0.180, sy * 0.062, -0.162), radius=0.008, height=0.006,
+        metal.beveled_box((0.185, sy * 0.058, -0.132), (0.018, 0.011, 0.080), 0.003)
+        metal.hex_bolt((0.185, sy * 0.065, -0.165), radius=0.009, height=0.006,
                        euler=(math.pi / 2, 0, 0))
-    # Camera body
-    black.beveled_box((0.180, 0.0, -0.165), (0.082, 0.090, 0.062), 0.008)
-    shell.beveled_box((0.180, 0.0, -0.137), (0.076, 0.084, 0.010), 0.003)
-    # Lens barrel pointing forward + dark glass
-    metal.ring((0.224, 0.0, -0.165), 0.027, 0.019, 0.016, segments=24,
+    black.beveled_box((0.185, 0.0, -0.167), (0.086, 0.094, 0.066), 0.009)
+    shell.beveled_box((0.185, 0.0, -0.137), (0.080, 0.088, 0.011), 0.003)
+    # Main optical barrel + secondary thermal barrel
+    metal.ring((0.230, -0.014, -0.167), 0.026, 0.019, 0.018, segments=24,
                euler=(0.0, math.pi / 2, 0.0))
-    metal.ring((0.233, 0.0, -0.165), 0.024, 0.018, 0.004, segments=24,
-               euler=(0.0, math.pi / 2, 0.0))
-    glass.cylinder((0.234, 0.0, -0.165), 0.018, 0.003, segments=24,
+    glass.cylinder((0.240, -0.014, -0.167), 0.018, 0.004, segments=24,
                    euler=(0.0, math.pi / 2, 0.0))
-    led_w.box((0.221, 0.030, -0.165), (0.003, 0.006, 0.006))
+    metal.ring((0.230, 0.025, -0.167), 0.014, 0.010, 0.014, segments=18,
+               euler=(0.0, math.pi / 2, 0.0))
+    glass.cylinder((0.238, 0.025, -0.167), 0.009, 0.003, segments=18,
+                   euler=(0.0, math.pi / 2, 0.0))
+    led_w.box((0.229, 0.036, -0.145), (0.004, 0.007, 0.005))
 
-    # ---------------------------------------------------------------- Arms & motors
+    # ------------------------------------------------- Arms, Shrouds & Propellers
     for idx, (mx, my) in enumerate(MOTORS):
         sx = 1 if mx > 0 else -1
         sy = 1 if my > 0 else -1
-        root = (sx * 0.135, sy * 0.105, 0.008)
-        tip = (mx, my, 0.038)
+        root = (sx * 0.140, sy * 0.110, 0.008)
+        tip = (mx, my, 0.040)
         yaw = math.atan2(tip[1] - root[1], tip[0] - root[0])
         length = math.hypot(tip[0] - root[0], tip[1] - root[1])
 
-        # Carbon-fibre tapered arm beam
-        tapered_beam(carbon, root, tip, 0.068, 0.050, 0.040, 0.030, chamfer=0.007)
-        # Exposed root clamp collar + bolts
-        clamp_p = transform((0.030, 0, 0), root, (0, 0, yaw))
-        metal.beveled_box(clamp_p, (0.058, 0.080, 0.052), 0.005, euler=(0, 0, yaw))
-        for yy in (-0.030, 0.030):
-            for zz in (-0.015, 0.015):
-                p = transform((0.030, yy, zz), root, (0, 0, yaw))
-                metal.hex_bolt(transform((0.032, 0, 0), p, (0, 0, yaw)),
-                               radius=0.004, height=0.003, euler=(0, math.pi / 2, yaw))
-        # Cable conduit along arm + two retaining bands
-        cable_p0 = transform((0.06, 0.0, -0.024), root, (0, 0, yaw))
+        tapered_beam(carbon, root, tip, 0.072, 0.052, 0.042, 0.032, chamfer=0.008)
+        # Machined root clamp collar + bolts
+        clamp_p = transform((0.032, 0, 0), root, (0, 0, yaw))
+        metal.beveled_box(clamp_p, (0.064, 0.086, 0.054), 0.006, euler=(0, 0, yaw))
+        # Conduit + retaining clamps
+        cable_p0 = transform((0.065, 0.0, -0.025), root, (0, 0, yaw))
         cable_p1 = transform((length - 0.055, 0.0, -0.019), root, (0, 0, yaw))
-        black.capsule_strut(cable_p0, cable_p1, 0.0045, segments=8)
+        black.capsule_strut(cable_p0, cable_p1, 0.005, segments=8)
         for t in (0.35, 0.70):
-            bp = transform((length * t, 0, -0.004), root, (0, 0, yaw))
-            metal.beveled_box(bp, (0.010, 0.062, 0.038), 0.002, euler=(0, 0, yaw))
+            bp = transform((length * t, 0, -0.003), root, (0, 0, yaw))
+            metal.beveled_box(bp, (0.012, 0.064, 0.040), 0.003, euler=(0, 0, yaw))
 
-        # Motor mount plate (at tip, local z)
-        metal.cylinder((mx, my, 0.032), 0.060, 0.010, segments=24)
-        # Stator housing + cooling fins
-        metal.cylinder((mx, my, 0.060), 0.045, 0.048, segments=24)
-        for k in range(6):
-            metal.ring((mx, my, 0.041 + k * 0.007), 0.049, 0.0445, 0.0025, segments=24)
-        metal.cylinder((mx, my, 0.087), 0.040, 0.008, segments=24, radius_top=0.034)
-        # Protective guard ring around motor bay with 4 struts
-        metal.ring((mx, my, 0.066), 0.078, 0.068, 0.026, segments=32)
+        # Motor base, heatsink fins, bell housing
+        metal.cylinder((mx, my, 0.034), 0.064, 0.012, segments=24)
+        metal.cylinder((mx, my, 0.062), 0.047, 0.048, segments=24)
+        for k in range(5):
+            black.ring((mx, my, 0.044 + k * 0.008), 0.051, 0.046, 0.003, segments=24)
+        metal.cylinder((mx, my, 0.090), 0.042, 0.009, segments=24, radius_top=0.036)
+        # Protective outer motor shroud ring + 4 radial struts
+        carbon.ring((mx, my, 0.068), 0.082, 0.071, 0.028, segments=32)
         for k in range(4):
             a = k * math.pi / 2 + math.pi / 4
-            s0 = (mx + 0.044 * math.cos(a), my + 0.044 * math.sin(a), 0.062)
-            s1 = (mx + 0.070 * math.cos(a), my + 0.070 * math.sin(a), 0.066)
-            metal.capsule_strut(s0, s1, 0.004, segments=8)
-        # Mounting bolts on flange
-        for k in range(4):
-            a = k * math.pi / 2
-            metal.hex_bolt((mx + 0.053 * math.cos(a), my + 0.053 * math.sin(a), 0.039),
-                           radius=0.004, height=0.004)
-        # Arm-tip subdued nav LED
+            s0 = (mx + 0.046 * math.cos(a), my + 0.046 * math.sin(a), 0.064)
+            s1 = (mx + 0.073 * math.cos(a), my + 0.073 * math.sin(a), 0.068)
+            metal.capsule_strut(s0, s1, 0.0045, segments=8)
+        # Subtle nav LED
         if sx > 0:
-            led_w.box((mx + sx * 0.072, my, 0.066), (0.004, 0.010, 0.007))
+            led_w.box((mx + sx * 0.078, my, 0.068), (0.005, 0.018, 0.008))
         else:
-            led_r.box((mx + sx * 0.072, my, 0.066), (0.004, 0.010, 0.007))
+            led_r.box((mx + sx * 0.078, my, 0.068), (0.005, 0.018, 0.008))
 
-        # Propeller (separate link for future motor-model animation)
+        # Twisted 3-blade rotor
         pm = props[idx]
-        pm.cylinder((0, 0, 0.0), 0.022, 0.014, segments=18)
-        pm.cylinder((0, 0, -0.010), 0.012, 0.010, segments=6)
+        pm.cylinder((0, 0, 0.0), 0.024, 0.015, segments=18)
+        pm.cylinder((0, 0, 0.010), 0.014, 0.008, segments=6)
         for k in range(3):
-            pm.prop_blade((0, 0, 0.002), radius=0.215, root=0.020,
-                          chord=0.044, pitch_deg=15.0, angle=k * 2 * math.pi / 3)
+            pm.prop_blade((0, 0, 0.002), radius=0.225, root=0.022,
+                          chord=0.046, pitch_deg=15.0, angle=k * 2 * math.pi / 3)
 
-    # -------------------------------------------------------------- Landing gear
-    for sx in (-1, 1):
-        for sy in (-1, 1):
-            top = (sx * 0.165, sy * 0.125, -0.055)
-            foot = (sx * 0.270, sy * 0.225, -0.248)
-            mid = (sx * 0.235, sy * 0.185, -0.160)
-            # Upper carbon strut + lower metal damper piston
-            carbon.capsule_strut(top, mid, 0.012, segments=12)
-            metal.capsule_strut(mid, foot, 0.0085, segments=12)
-            # Damper collar + mounting bracket
-            metal.cylinder(mid, 0.014, 0.026, segments=12)
-            metal.beveled_box(top, (0.038, 0.038, 0.022), 0.004)
-            metal.hex_bolt((top[0], top[1], -0.068), radius=0.005, height=0.004,
-                           euler=(math.pi, 0, 0))
-            # Rubber foot pad
-            black.cylinder((foot[0], foot[1], foot[2] - 0.008), 0.020, 0.018, segments=16)
-        # Cross brace between front/rear feet on each side
-        carbon.capsule_strut((sx * 0.242, -0.195, -0.205),
-                             (sx * 0.242, 0.195, -0.205), 0.006, segments=10)
+    # ---------------------------------------------------- Twin-Skid Landing Gear
+    for sy in (-1, 1):
+        skid_y = sy * 0.255
+        skid_z = -0.250
+        # Horizontal tubular carbon skid rail with rubber end caps
+        carbon.capsule_strut((-0.265, skid_y, skid_z), (0.265, skid_y, skid_z), 0.013, segments=14)
+        for sx in (-1, 1):
+            black.cylinder((sx * 0.268, skid_y, skid_z), 0.016, 0.036, segments=12,
+                           euler=(0.0, math.pi / 2, 0.0))
+            # Angled carbon strut from chassis clamp down to skid collar
+            top = (sx * 0.165, sy * 0.130, -0.056)
+            bot = (sx * 0.175, skid_y, skid_z)
+            carbon.capsule_strut(top, bot, 0.0115, segments=12)
+            # Machined top & bottom T-clamps
+            metal.beveled_box(top, (0.042, 0.040, 0.024), 0.005)
+            metal.cylinder(bot, 0.019, 0.038, segments=12, euler=(0.0, math.pi / 2, 0.0))
+            # Rubber contact grip pads beneath skid
+            black.beveled_box((sx * 0.165, skid_y, skid_z - 0.010), (0.095, 0.032, 0.012), 0.003)
 
-    counts: dict[str, int] = {}
-    groups = {
+    # Set clean single uniform material names per mesh (SDF PBR handles textures/finish!)
+    groups: dict[str, Mesh] = {
         "bones_shell": shell, "bones_carbon": carbon, "bones_metal": metal,
         "bones_black": black, "bones_glass": glass, "bones_decal": decal,
         "bones_led_white": led_w, "bones_led_red": led_r,
         **{f"bones_rotor_{i}": p for i, p in enumerate(props)},
     }
-    bake_materials(groups, mesh_dir.parents[2] / "textures")
     mesh_dir.mkdir(parents=True, exist_ok=True)
+    counts: dict[str, int] = {}
     for name, m in groups.items():
-        m.export_dae(mesh_dir / f"{name}.dae", material_name="BonesPBR")
+        m.set_uniform_material(name, (0.18, 0.19, 0.21))
+        m.export_dae(mesh_dir / f"{name}.dae", material_name=name)
         counts[name] = len(m.faces)
     return counts
 
 
-def pbr_block(tex_prefix: str, roughness: float, metalness: float,
-              albedo: str | None = None, emissive: str | None = None,
-              normal: bool = True, rough_map: bool = True) -> str:
-    lines = [
-        "          <pbr><metal>",
-        f"            <albedo_map>{albedo or (tex_prefix + '_albedo.png')}</albedo_map>",
-    ]
-    if normal:
-        lines.append(f"            <normal_map type='tangent'>{tex_prefix}_normal.png</normal_map>")
-    lines.append(f"            <roughness>{roughness}</roughness>")
-    if rough_map:
-        lines.append(f"            <roughness_map>{tex_prefix}_roughness.png</roughness_map>")
-    lines.append(f"            <metalness>{metalness}</metalness>")
-    if emissive:
-        lines.append(f"            <emissive_map>{emissive}</emissive_map>")
-    lines.extend(["          </metal></pbr>"])
-    return "\n".join(lines)
+def _tex_mat(albedo_file: str, amb: str, diff: str, spec: str, rough: float, metal: float,
+             emissive: str | None = None, normal_file: str | None = None) -> str:
+    em = f"\n          <emissive>{emissive}</emissive>" if emissive else ""
+    nm = f"\n            <normal_map type='tangent'>../../textures/{normal_file}</normal_map>" if normal_file else ""
+    return f"""        <material>
+          <ambient>{amb}</ambient>
+          <diffuse>{diff}</diffuse>
+          <specular>{spec}</specular>{em}
+          <pbr><metal>
+            <albedo_map>../../textures/{albedo_file}</albedo_map>{nm}
+            <roughness>{rough}</roughness>
+            <metalness>{metal}</metalness>
+          </metal></pbr>
+        </material>"""
 
 
-def visual(name: str, mesh: str, material_xml: str = "", pose: str = "0 0 0 0 0 0",
-           cast_shadows: bool = True) -> str:
-    mat_block = f"        <material>\n{material_xml}\n        </material>" if material_xml else ""
+def _solid_mat(amb: str, diff: str, spec: str, emissive: str | None = None) -> str:
+    em = f"\n          <emissive>{emissive}</emissive>" if emissive else ""
+    return f"""        <material>
+          <ambient>{amb}</ambient>
+          <diffuse>{diff}</diffuse>
+          <specular>{spec}</specular>{em}
+        </material>"""
+
+
+def visual(name: str, mesh: str, material_xml: str, cast_shadows: bool = True) -> str:
     return f"""      <visual name="{name}">
-        <pose>{pose}</pose>
         <geometry><mesh><uri>meshes/{mesh}.dae</uri></mesh></geometry>
-{mat_block}
+{material_xml}
         <cast_shadows>{'true' if cast_shadows else 'false'}</cast_shadows>
       </visual>"""
 
 
-def build_sdf(model_dir: Path, pbr: bool = False, static: bool = False) -> Path:
-    T = "../../textures/"
+def build_sdf(model_dir: Path) -> Path:
+    # Colorway inspired by user's 2nd reference:
+    # Crimson lacquer hull, jade-teal/gold armored arms, antique bronze metal,
+    # pearl-silver deck stencil, glowing crimson optical/status ring accent.
     mats = {
-        "shell": pbr_block(T + "antrasite", 0.68, 0.18),
-        "carbon": pbr_block(T + "carbon_fiber", 0.40, 0.22),
-        "metal": pbr_block(T + "dark_metal", 0.38, 0.86),
-        "black": pbr_block(T + "matte_black", 0.80, 0.05, normal=False, rough_map=True),
-        "glass": """          <pbr><metal>
-            <albedo_map>../../textures/optical_glass_albedo.png</albedo_map>
-            <roughness>0.06</roughness>
-            <metalness>0.15</metalness>
-          </metal></pbr>""",
-        "decal": """          <pbr><metal>
-            <albedo_map>../../textures/bones_decal.png</albedo_map>
-            <roughness>0.62</roughness>
-            <metalness>0.10</metalness>
-          </metal></pbr>""",
-        "led_w": """          <emissive>0.62 0.68 0.74 1</emissive>
-          <pbr><metal>
-            <albedo_map>../../textures/matte_black_albedo.png</albedo_map>
-            <roughness>0.25</roughness><metalness>0.0</metalness>
-          </metal></pbr>""",
-        "led_r": """          <emissive>0.55 0.08 0.06 1</emissive>
-          <pbr><metal>
-            <albedo_map>../../textures/matte_black_albedo.png</albedo_map>
-            <roughness>0.25</roughness><metalness>0.0</metalness>
-          </metal></pbr>""",
+        "shell": _tex_mat("bones_crimson_albedo.png", "0.38 0.07 0.06 1", "0.62 0.10 0.09 1", "0.48 0.24 0.18 1", 0.34, 0.36, normal_file="bones_crimson_normal.png"),
+        "carbon": _tex_mat("bones_jade_albedo.png", "0.20 0.38 0.34 1", "0.36 0.60 0.52 1", "0.42 0.38 0.24 1", 0.40, 0.38),
+        "metal": _solid_mat("0.56 0.42 0.18 1", "0.82 0.63 0.26 1", "0.78 0.65 0.34 1"),
+        "black": _solid_mat("0.42 0.42 0.46 1", "0.68 0.68 0.74 1", "0.48 0.49 0.54 1"),
+        "glass": _solid_mat("0.08 0.02 0.02 1", "0.14 0.03 0.03 1", "0.95 0.60 0.55 1", "0.22 0.04 0.03 1"),
+        "decal": _tex_mat("bones_decal.png", "0.88 0.86 0.84 1", "1.0 1.0 1.0 1", "0.18 0.16 0.14 1", 0.48, 0.18, "0.12 0.08 0.06 1"),
+        "led_w": _solid_mat("1.0 0.88 0.55 1", "1.0 0.90 0.60 1", "0.8 0.7 0.4 1", "0.95 0.78 0.36 1"),
+        "led_r": _solid_mat("1.0 0.16 0.10 1", "1.0 0.22 0.12 1", "0.6 0.1 0.1 1", "1.0 0.18 0.08 1"),
+        "prop": _solid_mat("0.18 0.09 0.07 1", "0.28 0.13 0.09 1", "0.48 0.36 0.22 1"),
     }
-    if not pbr:
-        # Baked COLLADA material groups drive appearance; SDF <material>
-        # overrides would replace them with black on software renderers.
-        mats = {k: "" for k in mats}
 
     visuals = "\n".join([
         visual("shell", "bones_shell", mats["shell"]),
@@ -396,37 +316,21 @@ def build_sdf(model_dir: Path, pbr: bool = False, static: bool = False) -> Path:
         visual("led_red", "bones_led_red", mats["led_r"], cast_shadows=False),
     ])
 
-    # Collision primitives aligned with hull + 4 rubber landing feet (bottom z = -0.265)
     collisions = """      <collision name="hull_collision">
         <pose>0.0 0.0 0.015 0 0 0</pose>
-        <geometry><box><size>0.64 0.39 0.16</size></box></geometry>
+        <geometry><box><size>0.68 0.40 0.16</size></box></geometry>
       </collision>
-      <collision name="battery_collision">
-        <pose>-0.025 0.0 -0.075 0 0 0</pose>
-        <geometry><box><size>0.30 0.22 0.05</size></box></geometry>
-      </collision>
-      <collision name="foot_fl">
-        <pose>0.270 0.225 -0.256 0 0 0</pose>
-        <geometry><cylinder><radius>0.028</radius><length>0.018</length></cylinder></geometry>
+      <collision name="skid_left">
+        <pose>0.0 0.255 -0.250 0 1.5708 0</pose>
+        <geometry><cylinder><radius>0.016</radius><length>0.55</length></cylinder></geometry>
         <surface><friction><ode><mu>1.2</mu><mu2>1.2</mu2></ode></friction></surface>
       </collision>
-      <collision name="foot_fr">
-        <pose>0.270 -0.225 -0.256 0 0 0</pose>
-        <geometry><cylinder><radius>0.028</radius><length>0.018</length></cylinder></geometry>
-        <surface><friction><ode><mu>1.2</mu><mu2>1.2</mu2></ode></friction></surface>
-      </collision>
-      <collision name="foot_rl">
-        <pose>-0.270 0.225 -0.256 0 0 0</pose>
-        <geometry><cylinder><radius>0.028</radius><length>0.018</length></cylinder></geometry>
-        <surface><friction><ode><mu>1.2</mu><mu2>1.2</mu2></ode></friction></surface>
-      </collision>
-      <collision name="foot_rr">
-        <pose>-0.270 -0.225 -0.256 0 0 0</pose>
-        <geometry><cylinder><radius>0.028</radius><length>0.018</length></cylinder></geometry>
+      <collision name="skid_right">
+        <pose>0.0 -0.255 -0.250 0 1.5708 0</pose>
+        <geometry><cylinder><radius>0.016</radius><length>0.55</length></cylinder></geometry>
         <surface><friction><ode><mu>1.2</mu><mu2>1.2</mu2></ode></friction></surface>
       </collision>"""
 
-    # Onboard sensors: IMU, GPS/NavSat, front optical camera, underside gimbal camera
     sensors = """      <sensor name="imu_sensor" type="imu">
         <always_on>1</always_on>
         <update_rate>50</update_rate>
@@ -451,48 +355,43 @@ def build_sdf(model_dir: Path, pbr: bool = False, static: bool = False) -> Path:
         <topic>/bones/navsat</topic>
       </sensor>
       <sensor name="front_camera" type="camera">
-        <pose>0.365 0.0 0.005 0 0.05 0</pose>
+        <pose>0.380 0.0 0.005 0 0.05 0</pose>
         <camera>
           <horizontal_fov>1.22</horizontal_fov>
           <image><width>640</width><height>360</height><format>R8G8B8</format></image>
           <clip><near>0.08</near><far>260</far></clip>
         </camera>
         <always_on>1</always_on>
-        <update_rate>10</update_rate>
+        <update_rate>6</update_rate>
         <topic>/bones/front_camera/image</topic>
       </sensor>
       <sensor name="gimbal_camera" type="camera">
-        <pose>0.242 0.0 -0.165 0 0.52 0</pose>
+        <pose>0.252 0.0 -0.167 0 0.52 0</pose>
         <camera>
           <horizontal_fov>1.08</horizontal_fov>
           <image><width>640</width><height>360</height><format>R8G8B8</format></image>
           <clip><near>0.08</near><far>260</far></clip>
         </camera>
         <always_on>1</always_on>
-        <update_rate>10</update_rate>
+        <update_rate>4</update_rate>
         <topic>/bones/gimbal_camera/image</topic>
       </sensor>"""
 
-    # Balanced X-quadcopter rotor spin directions:
-    # 0 FL (+,+): ccw (+1) | 1 FR (+,-): cw (-1) | 2 RL (-,+): cw (-1) | 3 RR (-,-): ccw (+1)
     turning_dirs = ["ccw", "cw", "cw", "ccw"]
     dir_signs = [1, -1, -1, 1]
     motor_constant = 7.03e-5
     moment_constant = 0.018
     max_rot_vel = 1200.0
 
-    rotor_links = []
-    joints = []
-    motor_plugins = []
-    rotor_cfg_entries = []
+    rotor_links, joints, motor_plugins, rotor_cfg = [], [], [], []
     for i, (mx, my) in enumerate(MOTORS):
         rotor_links.append(f"""    <link name="rotor_{i}_link">
-      <pose>{mx:.3f} {my:.3f} 0.105 0 0 0</pose>
+      <pose>{mx:.3f} {my:.3f} 0.108 0 0 0</pose>
       <inertial><mass>0.09</mass>
         <inertia><ixx>0.002</ixx><iyy>0.002</iyy><izz>0.004</izz>
                  <ixy>0</ixy><ixz>0</ixz><iyz>0</iyz></inertia>
       </inertial>
-{visual('propeller', f'bones_rotor_{i}', mats['black'], cast_shadows=True)}
+{visual('propeller', f'bones_rotor_{i}', mats['prop'], cast_shadows=True)}
     </link>""")
         joints.append(f"""    <joint name="rotor_{i}_joint" type="revolute">
       <parent>base_link</parent>
@@ -520,50 +419,17 @@ def build_sdf(model_dir: Path, pbr: bool = False, static: bool = False) -> Path:
       <rotorVelocitySlowdownSim>10</rotorVelocitySlowdownSim>
       <motorType>velocity</motorType>
     </plugin>""")
-        rotor_cfg_entries.append(f"""        <rotor>
+        rotor_cfg.append(f"""        <rotor>
           <jointName>rotor_{i}_joint</jointName>
           <forceConstant>{motor_constant}</forceConstant>
           <momentConstant>{moment_constant}</momentConstant>
           <direction>{dir_signs[i]}</direction>
         </rotor>""")
 
-    plugins_xml = ""
-    if not static:
-        plugins_xml = f"""
-{chr(10).join(motor_plugins)}
-    <plugin filename="gz-sim-multicopter-control-system"
-            name="gz::sim::systems::MulticopterVelocityControl">
-      <robotNamespace>bones</robotNamespace>
-      <commandSubTopic>gazebo/command/twist</commandSubTopic>
-      <enableSubTopic>enable</enableSubTopic>
-      <comLinkName>base_link</comLinkName>
-      <velocityGain>26.0 26.0 34.0</velocityGain>
-      <attitudeGain>12.0 14.0 2.0</attitudeGain>
-      <angularRateGain>3.2 3.8 1.2</angularRateGain>
-      <maximumLinearAcceleration>4.0 4.0 4.0</maximumLinearAcceleration>
-      <maximumLinearVelocity>10.0 10.0 5.0</maximumLinearVelocity>
-      <maximumAngularVelocity>2.5 2.5 1.8</maximumAngularVelocity>
-      <rotorConfiguration>
-{chr(10).join(rotor_cfg_entries)}
-      </rotorConfiguration>
-    </plugin>
-    <plugin filename="gz-sim-odometry-publisher-system"
-            name="gz::sim::systems::OdometryPublisher">
-      <odom_frame>world</odom_frame>
-      <robot_base_frame>base_link</robot_base_frame>
-      <odom_publish_frequency>25</odom_publish_frequency>
-      <odom_topic>/bones/odometry</odom_topic>
-      <dimensions>3</dimensions>
-    </plugin>
-    <plugin filename="gz-sim-joint-state-publisher-system"
-            name="gz::sim::systems::JointStatePublisher">
-      <topic>/bones/joint_states</topic>
-    </plugin>"""
-
     sdf = f"""<?xml version="1.0" ?>
 <sdf version="1.11">
   <model name="Bones">
-    <static>{'true' if static else 'false'}</static>
+    <static>false</static>
     <enable_wind>true</enable_wind>
     <link name="base_link">
       <enable_wind>true</enable_wind>
@@ -579,16 +445,45 @@ def build_sdf(model_dir: Path, pbr: bool = False, static: bool = False) -> Path:
 {sensors}
     </link>
 {chr(10).join(rotor_links)}
-{chr(10).join(joints)}{plugins_xml}
+{chr(10).join(joints)}
+{chr(10).join(motor_plugins)}
+    <plugin filename="gz-sim-multicopter-control-system"
+            name="gz::sim::systems::MulticopterVelocityControl">
+      <robotNamespace>bones</robotNamespace>
+      <commandSubTopic>gazebo/command/twist</commandSubTopic>
+      <enableSubTopic>enable</enableSubTopic>
+      <comLinkName>base_link</comLinkName>
+      <velocityGain>26.0 26.0 34.0</velocityGain>
+      <attitudeGain>12.0 14.0 2.0</attitudeGain>
+      <angularRateGain>3.2 3.8 1.2</angularRateGain>
+      <maximumLinearAcceleration>4.0 4.0 4.0</maximumLinearAcceleration>
+      <maximumLinearVelocity>10.0 10.0 5.0</maximumLinearVelocity>
+      <maximumAngularVelocity>2.5 2.5 1.8</maximumAngularVelocity>
+      <rotorConfiguration>
+{chr(10).join(rotor_cfg)}
+      </rotorConfiguration>
+    </plugin>
+    <plugin filename="gz-sim-odometry-publisher-system"
+            name="gz::sim::systems::OdometryPublisher">
+      <odom_frame>world</odom_frame>
+      <robot_base_frame>base_link</robot_base_frame>
+      <odom_publish_frequency>25</odom_publish_frequency>
+      <odom_topic>/bones/odometry</odom_topic>
+      <dimensions>3</dimensions>
+    </plugin>
+    <plugin filename="gz-sim-joint-state-publisher-system"
+            name="gz::sim::systems::JointStatePublisher">
+      <topic>/bones/joint_states</topic>
+    </plugin>
   </model>
 </sdf>
 """
     cfg = """<model>
   <name>Bones</name>
-  <version>1.1</version>
+  <version>2.0</version>
   <sdf version="1.11">bones.sdf</sdf>
   <author><name>Bones Systems</name></author>
-  <description>Matte anthracite industrial autonomous survey UAV with physics, motors, and onboard sensors</description>
+  <description>Dark anthracite industrial autonomous UAV with crisp PBR textures, twin skids, EO/IR gimbal, motors, and sensors</description>
 </model>
 """
     (model_dir / "bones.sdf").write_text(sdf, encoding="utf-8")
@@ -600,13 +495,11 @@ def main() -> None:
     root = Path(__file__).resolve().parent.parent / "assets" / "models" / "Bones"
     if os.environ.get("BONES_SDF_ONLY") != "1":
         counts = build_meshes(root / "meshes")
-        total = sum(counts.values())
-        print(f"Bones model: {len(counts)} meshes, {total} triangles")
+        print(f"Bones v2 model: {len(counts)} meshes, {sum(counts.values())} triangles")
         for k, v in counts.items():
             print(f"  {k:20s} {v:6d}")
-    build_sdf(root, pbr=os.environ.get("BONES_PBR") == "1",
-              static=os.environ.get("BONES_STATIC") == "1")
-    print(f"Wrote {root / 'bones.sdf'} (static={os.environ.get('BONES_STATIC') == '1'})")
+    build_sdf(root)
+    print("Wrote", root / "bones.sdf")
 
 
 if __name__ == "__main__":

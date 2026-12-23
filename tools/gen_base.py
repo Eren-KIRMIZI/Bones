@@ -1,8 +1,12 @@
-"""Procedural brutalist military-base environment for the Bones visual showcase.
+"""Cinematic HD fortified stone citadel courtyard for Bones (OGRE 1 + smooth .dae + 1024px PBR).
 
-All surface textures are baked into COLLADA material groups (see mesh_core.py)
-so the scene renders reliably on both GPU and software Ogre2 backends.
-The original PBR PNG maps remain in assets/textures/ for GPU hosts.
+Features:
+- Sweeping concave upturned hipped pagoda roofs (smooth COLLADA .dae meshes)
+- True circular flat-UV landing medallions (no square corners, no radial UV swirls)
+- Smooth hollow glowing crimson aura ring under Bones on PAD-01
+- Organic multi-branch courtyard trees with clustered irregular canopies
+- 1024x1024 normal-mapped limestone masonry, carved stone relief ramp, slate tile, cedar wood
+- Golden-hour warm key + cool slate sky fill + rim light for crisp 3D depth
 """
 
 from __future__ import annotations
@@ -10,14 +14,8 @@ from __future__ import annotations
 import math
 from pathlib import Path
 
-from PIL import Image
-
-from mesh_core import Mesh, Vec3, rotate, transform
-
 ROOT = Path(__file__).resolve().parent.parent / "assets"
-TEX = ROOT / "textures"
 MODEL = ROOT / "models" / "BaseEnvironment"
-MESHES = MODEL / "meshes"
 WORLDS = ROOT / "worlds"
 
 PAD_01 = (0.0, 0.0)
@@ -25,466 +23,53 @@ PAD_02 = (14.0, -14.0)
 MARKS = [(10.0, 7.0), (-9.0, 10.5), (8.0, -4.0), (-10.0, -8.0)]
 
 
-def bake(mesh: Mesh, tex: str, prefix: str, levels: int = 8, boost: float = 2.5,
-         wrap: bool = True, tint: tuple[float, float, float] = (1.0, 1.0, 1.0),
-         rgb: bool = False, uv_scale: float = 1.0) -> Mesh:
-    mesh.bake_from_image(Image.open(TEX / tex), prefix, levels=levels, wrap=wrap,
-                         boost=boost, tint=tint, rgb=rgb, uv_scale=uv_scale)
-    return mesh
+def _mat(amb: str, diff: str, spec: str = "0.08 0.07 0.06 1", emissive: str | None = None,
+         tex: str | None = None, norm: str | None = None, rough: float = 0.85, metal: float = 0.05) -> str:
+    em = f"\n        <emissive>{emissive}</emissive>" if emissive else ""
+    pbr = ""
+    if tex:
+        nm = f"\n          <normal_map type='tangent'>../../textures/{norm}</normal_map>" if norm else ""
+        pbr = f"""
+        <pbr><metal>
+          <albedo_map>../../textures/{tex}</albedo_map>{nm}
+          <roughness>{rough}</roughness>
+          <metalness>{metal}</metalness>
+        </metal></pbr>"""
+    return f"""      <material>
+        <ambient>{amb}</ambient>
+        <diffuse>{diff}</diffuse>
+        <specular>{spec}</specular>{em}{pbr}
+      </material>"""
 
 
-def merge(dst: Mesh, src: Mesh, prefix: str) -> None:
-    """Append another mesh while keeping baked material names unique."""
-    off = len(dst.verts)
-    dst.verts.extend(src.verts)
-    dst.norms.extend(src.norms)
-    dst.uvs.extend(src.uvs)
-    dst.faces.extend(tuple(i + off for i in f) for f in src.faces)
-    dst.mats.extend(prefix + m for m in src.mats)
-    dst.palette.update({prefix + k: v for k, v in src.palette.items()})
+def _box(name: str, pose: str, size: str, mat: str, shadow: bool = True) -> str:
+    return f"""    <visual name="{name}">
+      <pose>{pose}</pose>
+      <geometry><box><size>{size}</size></box></geometry>
+{mat}
+      <cast_shadows>{'true' if shadow else 'false'}</cast_shadows>
+    </visual>"""
 
 
-def clip_disc(mesh: Mesh, cx: float, cy: float, radius: float) -> None:
-    """Keep only faces whose centroid lies within a circle (circular ground decals)."""
-    vf, vm = [], []
-    for f, m in zip(mesh.faces, mesh.mats):
-        x = sum(mesh.verts[i][0] for i in f) / 3 - cx
-        y = sum(mesh.verts[i][1] for i in f) / 3 - cy
-        if x * x + y * y <= radius * radius:
-            vf.append(f)
-            vm.append(m)
-    mesh.faces, mesh.mats = vf, vm
+def _cyl(name: str, pose: str, radius: float, length: float, mat: str, shadow: bool = True) -> str:
+    return f"""    <visual name="{name}">
+      <pose>{pose}</pose>
+      <geometry><cylinder><radius>{radius:.3f}</radius><length>{length:.3f}</length></cylinder></geometry>
+{mat}
+      <cast_shadows>{'true' if shadow else 'false'}</cast_shadows>
+    </visual>"""
 
 
-def slab(name: str, surface: Mesh, center: Vec3, size: Vec3, tex: str,
-         prefix: str, nx: int = 6, ny: int = 6, boost: float = 2.4,
-         tile: tuple[float, float] | None = None, base: float = -0.12) -> Mesh:
-    """Top-textured slab with concrete side walls (for roads / pads / plinths)."""
-    cx, cy, cz = center
-    sx, sy, sz = size
-    top = Mesh(name + "_top", uv_scale=1.0)
-    tu = tile if tile else (sx / 4.0, sy / 4.0)
-    top.grid_quad([
-        (cx - sx / 2, cy - sy / 2, cz), (cx + sx / 2, cy - sy / 2, cz),
-        (cx + sx / 2, cy + sy / 2, cz), (cx - sx / 2, cy + sy / 2, cz),
-    ], nx, ny, uv_tile=tu)
-    bake(top, tex, prefix, levels=9, boost=boost)
-    body = Mesh(name + "_body", uv_scale=1.0)
-    body.box((cx, cy, (cz + base) / 2), (sx, sy, cz - base))
-    bake(body, "brutalist_concrete_albedo.png", prefix + "side", levels=7, boost=1.9)
-    out = Mesh(name, uv_scale=1.0)
-    merge(out, body, "")
-    merge(out, top, "")
-    return out
+def _mesh(name: str, uri: str, pose: str, mat: str, shadow: bool = True, scale: str = "1 1 1") -> str:
+    return f"""    <visual name="{name}">
+      <pose>{pose}</pose>
+      <geometry><mesh><uri>meshes/{uri}</uri><scale>{scale}</scale></mesh></geometry>
+{mat}
+      <cast_shadows>{'true' if shadow else 'false'}</cast_shadows>
+    </visual>"""
 
 
-# --------------------------------------------------------------------- Terrain
-def build_terrain() -> Mesh:
-    m = Mesh("terrain", uv_scale=1.0)
-    m.grid_quad([(-110, -110, -0.09), (110, -110, -0.09),
-                 (110, 110, -0.09), (-110, 110, -0.09)],
-                22, 22, uv_tile=(18.0, 18.0))
-    return bake(m, "terrain_gravel_albedo.png", "gravel", levels=8, boost=2.5)
-
-
-def build_apron() -> Mesh:
-    m = Mesh("apron", uv_scale=1.0)
-    # Wet concrete apron, slightly raised above surrounding gravel
-    m.grid_quad([(-42, -36, 0.0), (42, -36, 0.0),
-                 (42, 36, 0.0), (-42, 36, 0.0)],
-                42, 36, uv_tile=(10.5, 9.0))
-    bake(m, "concrete_wet_albedo.png", "wetc", levels=10, boost=2.8)
-
-    # Expansion-joint seams and drainage channels (dark recessed lines)
-    joints = Mesh("joints", uv_scale=1.0)
-    for x in range(-36, 40, 8):
-        joints.box((x, 0.0, 0.002), (0.035, 68.0, 0.004))
-    for y in range(-32, 36, 8):
-        joints.box((0.0, y, 0.002), (80.0, 0.035, 0.004))
-    joints.set_uniform_material("joint", (0.045, 0.050, 0.055))
-    merge(m, joints, "")
-
-    # Asphalt access roads
-    roads = Mesh("roads", uv_scale=1.0)
-    roads.grid_quad([(-70, -32, 0.008), (70, -32, 0.008),
-                     (70, -26, 0.008), (-70, -26, 0.008)],
-                    40, 2, uv_tile=(22.0, 1.0))
-    roads.grid_quad([(32, -55, 0.008), (38, -55, 0.008),
-                     (38, 55, 0.008), (32, 55, 0.008)],
-                    2, 34, uv_tile=(1.0, 18.0))
-    bake(roads, "asphalt_wet_albedo.png", "asph", levels=9, boost=2.6)
-    merge(m, roads, "")
-
-    # Faded road markings and puddle sheen
-    lines = Mesh("lines", uv_scale=1.0)
-    for x in range(-66, 68, 6):
-        lines.box((x, -29.0, 0.011), (2.6, 0.11, 0.003))
-    for y in range(-52, 54, 6):
-        lines.box((35.0, y, 0.011), (0.11, 2.6, 0.003))
-    lines.set_uniform_material("lane", (0.36, 0.36, 0.32))
-    merge(m, lines, "")
-
-    puddles = Mesh("puddles", uv_scale=1.0)
-    for px, py, r in [(-6.5, 4.0, 2.2), (9.0, 1.5, 1.6), (-19.0, -4.0, 3.0),
-                      (4.0, -9.0, 1.8), (22.0, 6.0, 2.4)]:
-        puddles.cylinder((px, py, 0.005), r, 0.003, segments=16)
-    puddles.set_uniform_material("puddle", (0.075, 0.090, 0.105))
-    merge(m, puddles, "")
-    return m
-
-
-# ---------------------------------------------------------------- Landing pads
-def build_pad(cx: float, cy: float, idx: int) -> Mesh:
-    tex = f"pad_surface_pad-0{idx}.png"
-    m = Mesh(f"pad_0{idx}", uv_scale=1.0)
-    base = Mesh("base", uv_scale=1.0)
-    base.cylinder((cx, cy, 0.045), 5.25, 0.09, segments=32)
-    bake(base, "brutalist_concrete_albedo.png", f"pad{idx}rim", levels=7, boost=2.0)
-    merge(m, base, "")
-
-    top = Mesh("top", uv_scale=1.0)
-    top.grid_quad([(cx - 4.25, cy - 4.25, 0.095), (cx + 4.25, cy - 4.25, 0.095),
-                   (cx + 4.25, cy + 4.25, 0.095), (cx - 4.25, cy + 4.25, 0.095)],
-                  48, 48, uv_tile=(1.0, 1.0))
-    clip_disc(top, cx, cy, 4.73)
-    bake(top, tex, f"pad{idx}top", levels=8, boost=2.1, wrap=False, rgb=True)
-    merge(m, top, "")
-
-    hazard = Mesh("haz", uv_scale=3.0)
-    hazard.ring((cx, cy, 0.096), 5.20, 4.74, 0.012, segments=48)
-    bake(hazard, "hazard_stripe_albedo.png", f"pad{idx}haz", levels=5,
-         boost=1.8, rgb=True, uv_scale=0.35)
-    merge(m, hazard, "")
-
-    # Tie-down bollards and flush perimeter lights
-    fittings = Mesh("fittings", uv_scale=4.0)
-    for k in range(8):
-        a = k * math.pi / 4
-        bx, by = cx + 4.95 * math.cos(a), cy + 4.95 * math.sin(a)
-        fittings.cylinder((bx, by, 0.16), 0.065, 0.16, segments=10)
-        fittings.cylinder((bx, by, 0.245), 0.075, 0.02, segments=10)
-    fittings.set_uniform_material("bol", (0.20, 0.22, 0.24))
-    merge(m, fittings, "")
-
-    marks = Mesh("lights", uv_scale=1.0)
-    for k in range(4):
-        a = k * math.pi / 2 + math.pi / 4
-        marks.box((cx + 4.5 * math.cos(a), cy + 4.5 * math.sin(a), 0.099),
-                  (0.22, 0.07, 0.008), euler=(0, 0, a))
-    marks.set_uniform_material("padled", (0.72, 0.78, 0.82))
-    merge(m, marks, "")
-    return m
-
-
-# ----------------------------------------------------------------- MARK zones
-def build_marks() -> Mesh:
-    m = Mesh("mark_zones", uv_scale=1.0)
-    for i, (cx, cy) in enumerate(MARKS):
-        dec = Mesh("dec", uv_scale=1.0)
-        dec.grid_quad([(cx - 1.6, cy - 1.6, 0.012), (cx + 1.6, cy - 1.6, 0.012),
-                       (cx + 1.6, cy + 1.6, 0.012), (cx - 1.6, cy + 1.6, 0.012)],
-                      28, 28, uv_tile=(1.0, 1.0))
-        clip_disc(dec, cx, cy, 1.52)
-        bake(dec, "mark_zone_decal.png", f"mark{i}", levels=6,
-             boost=2.6, wrap=False, rgb=True)
-        merge(m, dec, "")
-
-        beacon = Mesh("beacon", uv_scale=4.0)
-        bx, by = cx + 1.72, cy + 1.72
-        beacon.cylinder((bx, by, 0.32), 0.055, 0.64, segments=12)
-        beacon.cylinder((bx, by, 0.66), 0.08, 0.04, segments=12)
-        bake(beacon, "dark_metal_albedo.png", f"bm{i}", levels=6, boost=3.0)
-        merge(m, beacon, "")
-        led = Mesh("bled", uv_scale=1.0)
-        led.cylinder((bx, by, 0.69), 0.05, 0.02, segments=12)
-        led.set_uniform_material("beacon_led", (0.78, 0.70, 0.42))
-        merge(m, led, "")
-    return m
-
-
-# -------------------------------------------------------------------- Buildings
-def build_hangar() -> Mesh:
-    """Brutalist concrete maintenance hangar facing the pad (+X)."""
-    cx, cy = -24.0, 0.0
-    w, d, h = 28.0, 20.0, 10.5  # X depth, Y width, Z height
-    x0, x1 = cx - w / 2, cx + w / 2
-    y0, y1 = cy - d / 2, cy + d / 2
-    m = Mesh("hangar", uv_scale=1.0)
-
-    conc = Mesh("conc", uv_scale=1.0)
-    # Rear and side walls
-    conc.box((x0 + 0.4, cy, h / 2), (0.8, d, h))
-    conc.box((cx, y0 + 0.4, h / 2), (w, 0.8, h))
-    conc.box((cx, y1 - 0.4, h / 2), (w, 0.8, h))
-    # Front wall around 11 m wide x 7.6 m high bay
-    conc.box((x1 - 0.4, cy - 7.75, h / 2), (0.8, 4.5, h))
-    conc.box((x1 - 0.4, cy + 7.75, h / 2), (0.8, 4.5, h))
-    conc.box((x1 - 0.4, cy, 9.05), (0.8, 11.0, 2.9))
-    # Roof slab + parapet
-    conc.box((cx, cy, h + 0.3), (w + 0.6, d + 0.6, 0.6))
-    conc.box((x1 - 0.2, cy, h + 0.95), (0.5, d + 0.6, 0.7))
-    conc.box((cx, y0 + 0.2, h + 0.85), (w, 0.5, 0.5))
-    conc.box((cx, y1 - 0.2, h + 0.85), (w, 0.5, 0.5))
-    # Exterior vertical buttresses
-    for sy in (-1, 1):
-        for x in (x0 + 4, x0 + 10, x0 + 16, x1 - 3):
-            conc.box((x, cy + sy * (d / 2 + 0.35), h * 0.5), (0.9, 0.7, h))
-    # Side service annex
-    conc.box((cx + 2.0, y1 + 3.2, 3.0), (12.0, 6.0, 6.0))
-    conc.box((cx + 2.0, y1 + 3.2, 6.2), (12.6, 6.6, 0.4))
-    bake(conc, "brutalist_concrete_albedo.png", "hangc", levels=9, boost=2.0)
-    merge(m, conc, "")
-
-    # Interior dark bay walls / floor / ceiling trusses
-    interior = Mesh("interior", uv_scale=1.0)
-    interior.box((cx, cy, 0.02), (w - 1.0, 10.8, 0.04))
-    interior.box((x0 + 0.9, cy, 3.8), (0.12, 10.8, 7.6))
-    for x in (x0 + 4, x0 + 9, x0 + 14, x0 + 19):
-        interior.box((x, cy, 7.4), (0.35, 11.0, 0.5))
-    interior.set_uniform_material("hangdark", (0.045, 0.050, 0.056))
-    merge(m, interior, "")
-
-    # Partially open corrugated roll-up door (top third closed)
-    door = Mesh("door", uv_scale=1.0)
-    for k in range(9):
-        door.box((x1 - 0.55, cy, 7.45 - k * 0.24), (0.08, 10.9, 0.20))
-    bake(door, "corrugated_metal_albedo.png", "hangdoor", levels=7, boost=2.6)
-    merge(m, door, "")
-
-    # Dark glass windows on annex + front facade
-    glass = Mesh("glass", uv_scale=1.0)
-    for x in (cx - 2.0, cx + 2.0, cx + 6.0):
-        glass.box((x, y1 + 6.22, 3.8), (2.6, 0.06, 1.2))
-    glass.box((x1 - 0.02, cy - 7.75, 5.0), (0.06, 2.2, 1.1))
-    glass.box((x1 - 0.02, cy + 7.75, 5.0), (0.06, 2.2, 1.1))
-    glass.set_uniform_material("hangglass", (0.035, 0.055, 0.070))
-    merge(m, glass, "")
-
-    # Hazard threshold strip and roof HVAC / exhaust stacks
-    haz = Mesh("haz", uv_scale=2.0)
-    haz.box((x1 + 0.25, cy, 0.015), (1.2, 11.0, 0.03))
-    bake(haz, "hazard_stripe_albedo.png", "hanghaz", levels=5, boost=1.8, rgb=True)
-    merge(m, haz, "")
-
-    metal = Mesh("metal", uv_scale=3.0)
-    for sx, sy in [(cx - 6, -5), (cx + 4, 5)]:
-        metal.box((sx, sy, h + 1.1), (3.4, 2.4, 1.1))
-        metal.cylinder((sx + 1.2, sy, h + 2.1), 0.28, 1.0, segments=14)
-    bake(metal, "dark_metal_albedo.png", "hangmtl", levels=7, boost=2.8)
-    merge(m, metal, "")
-    return m
-
-
-def build_warehouse(name: str, cx: float, cy: float, sx: float, sy: float,
-                    sz: float, yaw: float = 0.0) -> Mesh:
-    m = Mesh(name, uv_scale=1.0)
-    rot = (0.0, 0.0, yaw)
-
-    def place(local: Vec3) -> Vec3:
-        return transform(local, (cx, cy, 0.0), rot)
-
-    corr = Mesh("corr", uv_scale=1.0)
-    corr.box(place((0, 0, sz / 2 + 0.4)), (sx, sy, sz - 0.8), euler=rot)
-    # Corrugated vertical ribs
-    for i in range(-int(sx // 2) + 1, int(sx // 2), 2):
-        corr.box(place((i, sy / 2 + 0.05, sz / 2 + 0.4)), (0.12, 0.10, sz - 0.8), euler=rot)
-    bake(corr, "corrugated_metal_albedo.png", name + "corr", levels=8, boost=2.5)
-
-    conc = Mesh("conc", uv_scale=1.0)
-    conc.box(place((0, 0, 0.25)), (sx + 0.6, sy + 0.6, 0.5), euler=rot)
-    conc.box(place((0, 0, sz + 0.25)), (sx + 0.5, sy + 0.5, 0.5), euler=rot)
-    for x in (-sx / 2 + 1.0, sx / 2 - 1.0):
-        conc.box(place((x, sy / 2 + 0.3, sz / 2)), (0.7, 0.6, sz), euler=rot)
-    bake(conc, "brutalist_concrete_albedo.png", name + "conc", levels=7, boost=1.9)
-
-    door = Mesh("door", uv_scale=1.0)
-    door.box(place((0, sy / 2 + 0.08, 2.1)), (max(4.0, sx * 0.32), 0.12, 4.2), euler=rot)
-    bake(door, "corrugated_metal_albedo.png", name + "door", levels=6, boost=1.8)
-
-    grit = Mesh("grit", uv_scale=2.0)
-    for i in range(3):
-        grit.box(place((-sx / 4 + i * sx / 4, sy / 2 + 0.10, sz - 1.2)),
-                 (1.4, 0.10, 0.55), euler=rot)
-    grit.set_uniform_material(name + "win", (0.04, 0.055, 0.065))
-
-    merge(m, conc, "")
-    merge(m, corr, "")
-    merge(m, door, "")
-    merge(m, grit, "")
-    return m
-
-
-def build_tower() -> Mesh:
-    cx, cy = -17.0, 19.0
-    m = Mesh("control_tower", uv_scale=1.0)
-    conc = Mesh("conc", uv_scale=1.0)
-    conc.beveled_box((cx, cy, 5.5), (5.4, 5.4, 11.0), 0.25)
-    conc.box((cx, cy, 11.25), (7.6, 7.6, 0.5))
-    conc.box((cx, cy, 14.6), (7.2, 7.2, 0.45))
-    for sx in (-3.4, 3.4):
-        for sy in (-3.4, 3.4):
-            conc.cylinder((cx + sx, cy + sy, 13.0), 0.16, 3.0, segments=10)
-    bake(conc, "brutalist_concrete_albedo.png", "twrc", levels=8, boost=2.0)
-    merge(m, conc, "")
-
-    glass = Mesh("glass", uv_scale=1.0)
-    glass.box((cx, cy, 12.95), (6.8, 6.8, 2.9))
-    glass.set_uniform_material("twrglass", (0.035, 0.060, 0.080))
-    merge(m, glass, "")
-
-    metal = Mesh("metal", uv_scale=3.0)
-    metal.cylinder((cx, cy, 17.0), 0.07, 4.5, segments=10)
-    metal.cylinder((cx, cy, 19.1), 0.45, 0.08, segments=16)
-    metal.box((cx - 1.2, cy, 15.0), (1.8, 0.35, 0.4))
-    bake(metal, "dark_metal_albedo.png", "twrm", levels=6, boost=3.0)
-    merge(m, metal, "")
-
-    led = Mesh("led", uv_scale=1.0)
-    led.cylinder((cx, cy, 19.25), 0.07, 0.14, segments=10)
-    led.set_uniform_material("twrled", (0.80, 0.10, 0.08))
-    merge(m, led, "")
-    return m
-
-
-# ------------------------------------------------------- Perimeter & industrial
-def build_perimeter() -> Mesh:
-    m = Mesh("perimeter", uv_scale=1.0)
-    conc = Mesh("conc", uv_scale=1.0)
-    # Jersey blast barriers along the western and northern perimeter
-    for y in range(-36, 37, 4):
-        conc.beveled_box((-45.0, y, 1.3), (1.1, 3.8, 2.6), 0.16)
-    for x in range(-44, 45, 4):
-        conc.beveled_box((x, 40.0, 1.3), (3.8, 1.1, 2.6), 0.16)
-    bake(conc, "brutalist_concrete_albedo.png", "perc", levels=7, boost=1.9)
-    merge(m, conc, "")
-
-    fence = Mesh("fence", uv_scale=4.0)
-    # Perimeter fence posts + rails (south and east)
-    for x in range(-45, 46, 5):
-        fence.cylinder((x, -40.0, 1.4), 0.055, 2.8, segments=8)
-    for y in range(-40, 41, 5):
-        fence.cylinder((45.0, y, 1.4), 0.055, 2.8, segments=8)
-    for z in (0.7, 1.4, 2.1, 2.7):
-        fence.box((0.0, -40.0, z), (90.0, 0.04, 0.045))
-        fence.box((45.0, 0.0, z), (0.04, 80.0, 0.045))
-    # Vertical mesh pickets (sparse for software rendering)
-    for x in range(-44, 45, 2):
-        fence.box((x, -40.0, 1.35), (0.025, 0.025, 2.7))
-    for y in range(-39, 40, 2):
-        fence.box((45.0, y, 1.35), (0.025, 0.025, 2.7))
-    bake(fence, "dark_metal_albedo.png", "perf", levels=6, boost=2.6)
-    merge(m, fence, "")
-    return m
-
-
-def build_lights() -> Mesh:
-    m = Mesh("light_poles", uv_scale=3.0)
-    positions = [(-7.0, 12.0), (8.0, 12.0), (18.0, -6.0), (-16.0, -12.0),
-                 (25.0, 9.0), (-30.0, -16.0), (24.0, -24.0)]
-    poles = Mesh("poles", uv_scale=3.0)
-    heads = Mesh("heads", uv_scale=1.0)
-    for i, (x, y) in enumerate(positions):
-        yaw = math.atan2(-y, -x)
-        poles.cylinder((x, y, 4.5), 0.09, 9.0, segments=10)
-        poles.cylinder((x, y, 0.22), 0.22, 0.44, segments=10)
-        arm_end = (x + 1.3 * math.cos(yaw), y + 1.3 * math.sin(yaw), 9.0)
-        poles.capsule_strut((x, y, 8.9), arm_end, 0.055, segments=8)
-        heads.beveled_box((arm_end[0], arm_end[1], 8.92), (0.65, 0.35, 0.16), 0.03,
-                          euler=(0, 0, yaw))
-        heads.box((arm_end[0], arm_end[1], 8.83), (0.52, 0.24, 0.03), euler=(0, 0, yaw))
-    bake(poles, "dark_metal_albedo.png", "pole", levels=6, boost=3.0)
-    heads.set_uniform_material("cold_lamp", (0.88, 0.93, 1.00))
-    merge(m, poles, "")
-    merge(m, heads, "")
-    return m
-
-
-def build_vegetation() -> Mesh:
-    """Sparse cold-climate scrub in planters and bare trees at the outer edge."""
-    m = Mesh("vegetation", uv_scale=1.0)
-    conc = Mesh("planters", uv_scale=1.0)
-    for x, y in [(-12.0, 15.0), (22.0, 14.0), (-28.0, -14.0)]:
-        conc.box((x, y, 0.28), (3.2, 3.2, 0.56))
-    bake(conc, "brutalist_concrete_albedo.png", "vegc", levels=6, boost=1.8)
-    merge(m, conc, "")
-
-    scrub = Mesh("scrub", uv_scale=4.0)
-    import random
-    rng = random.Random(17)
-    for cx, cy in [(-12.0, 15.0), (22.0, 14.0), (-28.0, -14.0)]:
-        for _ in range(9):
-            ox, oy = rng.uniform(-1.2, 1.2), rng.uniform(-1.2, 1.2)
-            h = rng.uniform(0.35, 0.85)
-            scrub.cylinder((cx + ox, cy + oy, 0.56 + h / 2), 0.06, h,
-                           segments=6, radius_top=0.01)
-    for tx, ty in [(-38.0, 26.0), (-36.0, -28.0), (39.0, 27.0), (12.0, 35.0)]:
-        scrub.cylinder((tx, ty, 1.6), 0.14, 3.2, segments=8, radius_top=0.07)
-        for k in range(5):
-            a = k * 2 * math.pi / 5 + 0.3
-            scrub.capsule_strut((tx, ty, 2.4),
-                                (tx + 0.95 * math.cos(a), ty + 0.95 * math.sin(a), 3.5),
-                                0.035, segments=6)
-    scrub.set_uniform_material("dry_scrub", (0.085, 0.100, 0.075))
-    merge(m, scrub, "")
-    return m
-
-
-def build_props() -> Mesh:
-    m = Mesh("industrial_props", uv_scale=1.0)
-    # Shipping containers
-    cont = Mesh("cont", uv_scale=1.0)
-    for cx, cy, yaw in [(-26.0, -20.0, 0.0), (-26.0, -16.4, 0.0), (23.0, 20.0, 0.3)]:
-        cont.box((cx, cy, 1.3), (6.0, 2.5, 2.6), euler=(0, 0, yaw))
-    bake(cont, "corrugated_metal_albedo.png", "cont", levels=8, boost=2.2)
-
-    barrels = Mesh("barrels", uv_scale=4.0)
-    for bx, by in [(-10.0, -14.0), (-10.7, -14.3), (-10.3, -15.0), (19.0, 3.0)]:
-        barrels.cylinder((bx, by, 0.47), 0.29, 0.94, segments=14)
-    bake(barrels, "dark_metal_albedo.png", "barl", levels=6, boost=2.7)
-
-    crates = Mesh("crates", uv_scale=2.0)
-    for cx, cy, h in [(-32.0, 8.0, 1.0), (-32.0, 9.6, 1.0), (-33.0, 8.8, 2.0)]:
-        crates.box((cx, cy, h / 2), (1.4, 1.4, h))
-    bake(crates, "brutalist_concrete_albedo.png", "crat", levels=6, boost=1.7)
-
-    barriers = Mesh("barriers", uv_scale=1.0)
-    for bx, by, yaw in [(-8.0, -18.0, 0.0), (-5.5, -18.0, 0.0),
-                        (11.0, 13.0, math.pi / 2), (11.0, 16.0, math.pi / 2)]:
-        barriers.beveled_box((bx, by, 0.5), (0.7, 2.2, 1.0), 0.10, euler=(0, 0, yaw))
-    bake(barriers, "brutalist_concrete_albedo.png", "barr", levels=7, boost=2.0)
-
-    merge(m, cont, "")
-    merge(m, barrels, "")
-    merge(m, crates, "")
-    merge(m, barriers, "")
-    return m
-
-
-def build_environment() -> dict[str, int]:
-    groups = {
-        "terrain": build_terrain(),
-        "apron": build_apron(),
-        "pad_01": build_pad(*PAD_01, 1),
-        "pad_02": build_pad(*PAD_02, 2),
-        "mark_zones": build_marks(),
-        "hangar": build_hangar(),
-        "warehouse_a": build_warehouse("wh_a", 15.0, 25.0, 20.0, 13.0, 7.0, 0.0),
-        "warehouse_b": build_warehouse("wh_b", -16.0, -25.0, 17.0, 11.0, 6.2, 0.04),
-        "control_tower": build_tower(),
-        "perimeter": build_perimeter(),
-        "light_poles": build_lights(),
-        "vegetation": build_vegetation(),
-        "industrial_props": build_props(),
-    }
-    MESHES.mkdir(parents=True, exist_ok=True)
-    counts: dict[str, int] = {}
-    for name, mesh in groups.items():
-        mesh.export_dae(MESHES / f"{name}.dae", material_name="EnvPBR")
-        counts[name] = len(mesh.faces)
-    return counts
-
-
-def _box_col(name: str, pose: str, size: str) -> str:
+def _col_box(name: str, pose: str, size: str) -> str:
     return f"""    <collision name="{name}">
       <pose>{pose}</pose>
       <geometry><box><size>{size}</size></box></geometry>
@@ -492,74 +77,272 @@ def _box_col(name: str, pose: str, size: str) -> str:
     </collision>"""
 
 
-def _cyl_col(name: str, pose: str, radius: float, length: float) -> str:
+def _col_cyl(name: str, pose: str, radius: float, length: float) -> str:
     return f"""    <collision name="{name}">
       <pose>{pose}</pose>
-      <geometry><cylinder><radius>{radius}</radius><length>{length}</length></cylinder></geometry>
+      <geometry><cylinder><radius>{radius:.3f}</radius><length>{length:.3f}</length></cylinder></geometry>
       <surface><friction><ode><mu>1.1</mu><mu2>1.1</mu2></ode></friction></surface>
     </collision>"""
 
 
+def _add_guardian(v: list[str], prefix: str, x: float, y: float, z: float, yaw: float,
+                  mat_stone: str, mat_stone_dark: str, mat_bronze: str) -> None:
+    """Monumental stepped stone pedestal + sculpted guardian bust."""
+    v.extend([
+        _box(f"{prefix}_p0", f"{x:.2f} {y:.2f} {z+0.25:.2f} 0 0 {yaw:.2f}", "2.5 2.5 0.50", mat_stone_dark),
+        _box(f"{prefix}_p1", f"{x:.2f} {y:.2f} {z+1.00:.2f} 0 0 {yaw:.2f}", "2.0 2.0 1.05", mat_stone),
+        _box(f"{prefix}_p2", f"{x:.2f} {y:.2f} {z+1.65:.2f} 0 0 {yaw:.2f}", "2.35 2.35 0.28", mat_bronze),
+        _box(f"{prefix}_torso", f"{x:.2f} {y:.2f} {z+2.58:.2f} 0 0 {yaw:.2f}", "1.35 1.05 1.55", mat_stone),
+        _box(f"{prefix}_pauld_l", f"{x:.2f} {y-0.85:.2f} {z+3.05:.2f} 0.2 0 {yaw:.2f}", "0.88 0.55 0.65", mat_bronze),
+        _box(f"{prefix}_pauld_r", f"{x:.2f} {y+0.85:.2f} {z+3.05:.2f} -0.2 0 {yaw:.2f}", "0.88 0.55 0.65", mat_bronze),
+        _box(f"{prefix}_head", f"{x:.2f} {y:.2f} {z+3.72:.2f} 0 0 {yaw:.2f}", "0.78 0.78 0.88", mat_stone),
+        _box(f"{prefix}_helm", f"{x:.2f} {y:.2f} {z+4.26:.2f} 0 0 {yaw:.2f}", "0.96 0.96 0.26", mat_bronze),
+        _box(f"{prefix}_crest", f"{x:.2f} {y:.2f} {z+4.58:.2f} 0 0 {yaw:.2f}", "0.24 0.78 0.42", mat_bronze),
+    ])
+
+
+def _add_banner(v: list[str], prefix: str, x: float, y: float, z: float, yaw: float,
+                mat_banner: str, mat_wood: str, mat_bronze: str) -> None:
+    v.append(_cyl(f"{prefix}_pole", f"{x:.2f} {y:.2f} {z+4.3:.2f} 0 0 0", 0.11, 8.6, mat_wood))
+    v.append(_cyl(f"{prefix}_base", f"{x:.2f} {y:.2f} {z+0.35:.2f} 0 0 0", 0.28, 0.70, mat_bronze))
+    v.append(_cyl(f"{prefix}_cap", f"{x:.2f} {y:.2f} {z+8.75:.2f} 0 0 0", 0.20, 0.36, mat_bronze))
+    ox, oy = 0.78 * math.cos(yaw), 0.78 * math.sin(yaw)
+    v.append(_box(f"{prefix}_arm", f"{x+ox:.2f} {y+oy:.2f} {z+8.1:.2f} 0 0 {yaw:.2f}", "1.55 0.14 0.14", mat_wood))
+    v.append(_box(f"{prefix}_cloth", f"{x+ox:.2f} {y+oy:.2f} {z+5.7:.2f} 0 0 {yaw:.2f}", "1.32 0.06 4.6", mat_banner, shadow=False))
+
+
 def build_env_sdf() -> Path:
-    names = ["terrain", "apron", "pad_01", "pad_02", "mark_zones", "hangar",
-             "warehouse_a", "warehouse_b", "control_tower", "perimeter",
-             "light_poles", "vegetation", "industrial_props"]
-    visuals = "\n".join(
-        f"""    <visual name="{n}">
-      <geometry><mesh><uri>meshes/{n}.dae</uri></mesh></geometry>
-      <cast_shadows>{'false' if n in ('terrain', 'mark_zones') else 'true'}</cast_shadows>
-    </visual>"""
-        for n in names
-    )
-    collisions = "\n".join([
-        # Ground plane + apron + raised landing pads
-        """    <collision name="ground_plane">
+    # HD 1024px Normal-Mapped PBR Materials
+    M_GROUND = _mat("0.50 0.44 0.35 1", "0.72 0.63 0.50 1", "0.04 0.03 0.02 1",
+                    tex="citadel_ground_albedo.png", norm="citadel_ground_normal.png", rough=0.92, metal=0.0)
+    M_STONE = _mat("0.52 0.47 0.40 1", "0.76 0.69 0.59 1", "0.06 0.05 0.04 1",
+                   tex="citadel_stone_albedo.png", norm="citadel_stone_normal.png", rough=0.86, metal=0.02)
+    M_STONE_DARK = _mat("0.34 0.30 0.26 1", "0.49 0.44 0.37 1", "0.05 0.04 0.03 1")
+    M_STONE_WARM = _mat("0.48 0.42 0.34 1", "0.66 0.58 0.48 1", "0.06 0.05 0.04 1")
+    M_SLATE = _mat("0.20 0.22 0.26 1", "0.32 0.35 0.42 1", "0.24 0.26 0.32 1",
+                   tex="citadel_slate_albedo.png", norm="citadel_slate_normal.png", rough=0.60, metal=0.14)
+    M_WOOD = _mat("0.36 0.25 0.17 1", "0.52 0.36 0.24 1", "0.08 0.06 0.04 1",
+                  tex="citadel_wood_albedo.png", norm="citadel_wood_normal.png", rough=0.82, metal=0.02)
+    M_RELIEF = _mat("0.52 0.45 0.35 1", "0.76 0.67 0.52 1", "0.10 0.09 0.07 1",
+                    tex="citadel_relief_albedo.png", rough=0.78, metal=0.06)
+    M_BRONZE = _mat("0.54 0.41 0.18 1", "0.82 0.62 0.26 1", "0.70 0.56 0.28 1")
+    M_CRIMSON = _mat("0.40 0.08 0.07 1", "0.62 0.12 0.11 1", "0.28 0.12 0.10 1")
+    M_BANNER = _mat("0.58 0.15 0.13 1", "0.84 0.22 0.19 1", "0.12 0.08 0.06 1",
+                    tex="citadel_banner_albedo.png", rough=0.80, metal=0.02)
+    M_FOLIAGE = _mat("0.18 0.25 0.13 1", "0.30 0.40 0.21 1", "0.04 0.05 0.03 1")
+    M_BARK = _mat("0.26 0.19 0.13 1", "0.38 0.28 0.19 1", "0.03 0.02 0.02 1")
+    M_GRASS = _mat("0.24 0.28 0.14 1", "0.34 0.40 0.20 1", "0.02 0.02 0.01 1")
+    M_LANTERN = _mat("1.0 0.72 0.28 1", "1.0 0.80 0.40 1", "0.5 0.3 0.1 1", emissive="0.98 0.66 0.20 1")
+    M_AURA_RED = _mat("0.65 0.04 0.04 1", "0.78 0.05 0.04 1", "0.5 0.05 0.05 1", emissive="0.92 0.04 0.03 1")
+    M_BAY_DARK = _mat("0.10 0.09 0.08 1", "0.16 0.15 0.13 1", "0.04 0.04 0.04 1")
+    M_PAD1 = _mat("0.82 0.78 0.72 1", "0.98 0.94 0.88 1", "0.12 0.10 0.08 1", tex="citadel_pad_01.png", rough=0.72, metal=0.08)
+    M_PAD2 = _mat("0.82 0.78 0.72 1", "0.98 0.94 0.88 1", "0.12 0.10 0.08 1", tex="citadel_pad_02.png", rough=0.72, metal=0.08)
+    M_MARK = _mat("0.82 0.78 0.70 1", "0.98 0.94 0.88 1", "0.10 0.09 0.07 1", tex="citadel_mark_albedo.png", rough=0.74, metal=0.08)
+
+    v: list[str] = []
+    c: list[str] = []
+
+    # ------------------------------------------------- Ground Plane & Courtyard
+    c.append("""    <collision name="ground_plane">
       <pose>0 0 0 0 0 0</pose>
       <geometry><plane><normal>0 0 1</normal><size>240 240</size></plane></geometry>
       <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface>
-    </collision>""",
-        _cyl_col("pad_01_col", f"{PAD_01[0]} {PAD_01[1]} 0.0475 0 0 0", 5.25, 0.095),
-        _cyl_col("pad_02_col", f"{PAD_02[0]} {PAD_02[1]} 0.0475 0 0 0", 5.25, 0.095),
-        # Hangar outer walls & roof (open bay on +X face)
-        _box_col("hangar_rear", "-37.6 0 5.25 0 0 0", "0.8 20.0 10.5"),
-        _box_col("hangar_south", "-24.0 -9.6 5.25 0 0 0", "28.0 0.8 10.5"),
-        _box_col("hangar_north", "-24.0 9.6 5.25 0 0 0", "28.0 0.8 10.5"),
-        _box_col("hangar_roof", "-24.0 0 10.8 0 0 0", "28.6 20.6 0.6"),
-        _box_col("hangar_front_s", "-10.4 -7.75 5.25 0 0 0", "0.8 4.5 10.5"),
-        _box_col("hangar_front_n", "-10.4 7.75 5.25 0 0 0", "0.8 4.5 10.5"),
-        _box_col("hangar_front_top", "-10.4 0 9.05 0 0 0", "0.8 11.0 2.9"),
-        _box_col("hangar_annex", "-22.0 13.2 3.0 0 0 0", "12.0 6.0 6.0"),
-        # Warehouses
-        _box_col("warehouse_a_col", "15.0 25.0 3.5 0 0 0", "20.0 13.0 7.0"),
-        _box_col("warehouse_b_col", "-16.0 -25.0 3.1 0 0 0.04", "17.0 11.0 6.2"),
-        # Control tower
-        _box_col("tower_shaft", "-17.0 19.0 5.5 0 0 0", "5.4 5.4 11.0"),
-        _box_col("tower_cab", "-17.0 19.0 12.95 0 0 0", "7.6 7.6 3.8"),
-        # Perimeter walls
-        _box_col("perim_west", "-45.0 0 1.3 0 0 0", "1.1 76.0 2.6"),
-        _box_col("perim_north", "0 40.0 1.3 0 0 0", "90.0 1.1 2.6"),
-        # Major shipping containers
-        _box_col("container_1", "-26.0 -20.0 1.3 0 0 0", "6.0 2.5 2.6"),
-        _box_col("container_2", "-26.0 -16.4 1.3 0 0 0", "6.0 2.5 2.6"),
-        _box_col("container_3", "23.0 20.0 1.3 0 0 0.3", "6.0 2.5 2.6"),
+    </collision>""")
+    # Clean tiled 4x4 courtyard slabs (sharp 1024px ground texture scale!)
+    for gx in (-40, 0, 40):
+        for gy in (-40, 0, 40):
+            v.append(_box(f"ground_{gx}_{gy}", f"{gx} {gy} -0.06 0 0 0", "40 40 0.12", M_GROUND, shadow=False))
+
+    # Mossy garden beds flanking perimeter walls
+    v.append(_box("moss_n", "0 31.5 0.015 0 0 0", "76 8.0 0.03", M_GRASS, shadow=False))
+    v.append(_box("moss_w", "-37.5 0 0.015 0 0 0", "7.0 66 0.03", M_GRASS, shadow=False))
+    # Ceremonial flagstone walkway leading west from PAD-01 toward the Keep portal
+    v.append(_box("ave_main", "-10.5 0 0.016 0 0 0", "14.5 5.6 0.032", M_STONE_DARK, shadow=False))
+    v.append(_box("ave_bdr_s", "-10.5 -2.95 0.024 0 0 0", "14.5 0.34 0.048", M_BRONZE, shadow=False))
+    v.append(_box("ave_bdr_n", "-10.5 2.95 0.024 0 0 0", "14.5 0.34 0.048", M_BRONZE, shadow=False))
+
+    # ------------------------------------------ True Circular Landing Medallions
+    for idx, (cx, cy), top_mat in [(1, PAD_01, M_PAD1), (2, PAD_02, M_PAD2)]:
+        c.append(_col_cyl(f"pad_{idx}_col", f"{cx} {cy} 0.05 0 0 0", 5.34, 0.10))
+        v.append(_cyl(f"pad_{idx}_base", f"{cx} {cy} 0.034 0 0 0", 5.62, 0.068, M_STONE_DARK, shadow=False))
+        v.append(_mesh(f"pad_{idx}_ring", "pad_bronze_ring.dae", f"{cx} {cy} 0.082 0 0 0", M_BRONZE, shadow=False))
+        v.append(_mesh(f"pad_{idx}_disc", "pad_disc.dae", f"{cx} {cy} 0.088 0 0 0", top_mat, shadow=False))
+        # Four traditional carved stone lantern bollards
+        for k in range(4):
+            a = k * math.pi / 2 + math.pi / 4
+            lx, ly = cx + 5.25 * math.cos(a), cy + 5.25 * math.sin(a)
+            v.append(_box(f"pad_{idx}_lb_{k}", f"{lx:.2f} {ly:.2f} 0.32 0 0 {a:.2f}", "0.32 0.32 0.64", M_STONE_DARK))
+            v.append(_box(f"pad_{idx}_ll_{k}", f"{lx:.2f} {ly:.2f} 0.74 0 0 {a:.2f}", "0.24 0.24 0.24", M_LANTERN, shadow=False))
+            v.append(_box(f"pad_{idx}_lc_{k}", f"{lx:.2f} {ly:.2f} 0.94 0 0 {a:.2f}", "0.42 0.42 0.14", M_SLATE))
+
+    # Crisp smooth hollow crimson ground ring beneath Bones (zero transparency = zero depth bugs!)
+    v.append(_mesh("pad1_aura_ring", "aura_ring.dae", "0 0 0.103 0 0 0", M_AURA_RED, shadow=False))
+
+    # ---------------------------------------- True Circular Observation Mark Zones
+    for i, (cx, cy) in enumerate(MARKS):
+        v.append(_mesh(f"mark_{i}_disc", "mark_disc.dae", f"{cx} {cy} 0.014 0 0 0", M_MARK, shadow=False))
+        bx, by = cx + 1.88, cy + 1.88
+        v.append(_box(f"mark_{i}_post", f"{bx:.2f} {by:.2f} 0.48 0 0 0", "0.24 0.24 0.96", M_STONE_DARK))
+        v.append(_box(f"mark_{i}_lan", f"{bx:.2f} {by:.2f} 1.08 0 0 0", "0.22 0.22 0.26", M_LANTERN, shadow=False))
+        v.append(_box(f"mark_{i}_cap", f"{bx:.2f} {by:.2f} 1.30 0 0 0", "0.42 0.42 0.14", M_SLATE))
+
+    # -------------------------------------------- Main Citadel Keep & Grand Hangar
+    hx, hy, hw, hd, hh = -26.0, 0.0, 20.0, 24.0, 11.2
+    hx0, hx1 = hx - hw / 2, hx + hw / 2
+    c.extend([
+        _col_box("keep_rear", f"{hx0 + 0.6} {hy} {hh/2} 0 0 0", f"1.2 {hd} {hh}"),
+        _col_box("keep_south", f"{hx} {hy - hd/2 + 0.6} {hh/2} 0 0 0", f"{hw} 1.2 {hh}"),
+        _col_box("keep_north", f"{hx} {hy + hd/2 - 0.6} {hh/2} 0 0 0", f"{hw} 1.2 {hh}"),
+        _col_box("keep_roof", f"{hx} {hy} {hh + 0.5} 0 0 0", f"{hw + 1.0} {hd + 1.0} 1.0"),
+        _col_box("keep_fs", f"{hx1 - 0.6} -8.5 {hh/2} 0 0 0", "1.2 7.0 11.2"),
+        _col_box("keep_fn", f"{hx1 - 0.6} 8.5 {hh/2} 0 0 0", "1.2 7.0 11.2"),
     ])
+    v.extend([
+        _box("keep_rear_v", f"{hx0 + 0.6} {hy} {hh/2} 0 0 0", f"1.2 {hd} {hh}", M_STONE),
+        _box("keep_south_v", f"{hx} {hy - hd/2 + 0.6} {hh/2} 0 0 0", f"{hw} 1.2 {hh}", M_STONE),
+        _box("keep_north_v", f"{hx} {hy + hd/2 - 0.6} {hh/2} 0 0 0", f"{hw} 1.2 {hh}", M_STONE),
+        _box("keep_fs_v", f"{hx1 - 0.6} -8.5 {hh/2} 0 0 0", "1.2 7.0 11.2", M_STONE),
+        _box("keep_fn_v", f"{hx1 - 0.6} 8.5 {hh/2} 0 0 0", "1.2 7.0 11.2", M_STONE),
+        _box("keep_lintel", f"{hx1 - 0.6} 0 9.4 0 0 0", "1.2 10.0 3.6", M_STONE),
+        _box("keep_cornice", f"{hx1 + 0.15} 0 {hh - 0.25:.2f} 0 0 0", f"0.9 {hd + 0.8} 0.55", M_BRONZE),
+        _box("keep_bay_flr", f"{hx} 0 0.025 0 0 0", f"{hw - 1.5} 18.0 0.05", M_BAY_DARK, shadow=False),
+        # Crimson portal columns + carved lintel beam + bronze crest plaque
+        _cyl("keep_col_s", f"{hx1 + 0.35} -4.95 3.85 0 0 0", 0.44, 7.7, M_CRIMSON),
+        _cyl("keep_col_n", f"{hx1 + 0.35} 4.95 3.85 0 0 0", 0.44, 7.7, M_CRIMSON),
+        _box("keep_cbase_s", f"{hx1 + 0.35} -4.95 0.35 0 0 0", "1.15 1.15 0.70", M_STONE_DARK),
+        _box("keep_cbase_n", f"{hx1 + 0.35} 4.95 0.35 0 0 0", "1.15 1.15 0.70", M_STONE_DARK),
+        _box("keep_beam", f"{hx1 + 0.35} 0 7.75 0 0 0", "1.1 11.8 0.85", M_CRIMSON),
+        _box("keep_plaque", f"{hx1 + 0.55} 0 8.65 0 0 0", "0.32 4.8 1.05", M_BRONZE),
+        # Terraces with timber battered retaining walls
+        _box("terrace_s", "-13.5 -10.5 1.85 0 0 0", "5.2 9.2 3.7", M_STONE_DARK),
+        _box("terrace_n", "-13.5 10.5 1.85 0 0 0", "5.2 9.2 3.7", M_STONE_DARK),
+        _box("wood_wall_s", "-10.95 -10.5 1.85 0 -0.20 0", "0.55 9.2 3.8", M_WOOD),
+        _box("wood_wall_n", "-10.95 10.5 1.85 0 -0.20 0", "0.55 9.2 3.8", M_WOOD),
+    ])
+    for k in range(8):
+        v.append(_box(f"step_s_{k}", f"{-8.8 - k*0.48:.2f} -10.5 {0.22 + k*0.44:.2f} 0 0 0", "0.55 3.6 0.44", M_STONE_WARM))
+        v.append(_box(f"step_n_{k}", f"{-8.8 - k*0.48:.2f} 10.5 {0.22 + k*0.44:.2f} 0 0 0", "0.55 3.6 0.44", M_STONE_WARM))
+    v.append(_box("relief_ramp_s", "-10.5 -7.5 1.78 0 0.72 0", "5.1 1.72 0.36", M_RELIEF))
+    v.append(_box("relief_ramp_n", "-10.5 7.5 1.78 0 0.72 0", "5.1 1.72 0.36", M_RELIEF))
+
+    # Sweeping TRUE curved upturned pagoda roofs crowning the Keep!
+    v.append(_mesh("keep_r1", "roof_keep_l1.dae", f"{hx} {hy} {hh:.2f} 0 0 0", M_SLATE))
+    v.append(_box("keep_r1_ridge", f"{hx} {hy} {hh + 3.25:.2f} 0 0 0", "1.4 8.5 0.55", M_BRONZE))
+    v.append(_box("keep_tier2", f"{hx} {hy} {hh + 3.6:.2f} 0 0 0", "11.6 13.6 3.8", M_CRIMSON))
+    v.append(_mesh("keep_r2", "roof_keep_l2.dae", f"{hx} {hy} {hh + 5.5:.2f} 0 0 0", M_SLATE))
+    v.append(_box("keep_r2_ridge", f"{hx} {hy} {hh + 8.35:.2f} 0 0 0", "0.95 5.4 0.55", M_BRONZE))
+
+    _add_guardian(v, "guard_s", -12.6, -5.8, 0.0, 0.0, M_STONE, M_STONE_DARK, M_BRONZE)
+    _add_guardian(v, "guard_n", -12.6, 5.8, 0.0, 0.0, M_STONE, M_STONE_DARK, M_BRONZE)
+    _add_guardian(v, "guard_e1", 21.5, -14.0, 0.0, 3.14, M_STONE, M_STONE_DARK, M_BRONZE)
+
+    _add_banner(v, "ban_kl", -15.0, -9.2, 0.0, 0.0, M_BANNER, M_WOOD, M_BRONZE)
+    _add_banner(v, "ban_kr", -15.0, 9.2, 0.0, 0.0, M_BANNER, M_WOOD, M_BRONZE)
+    _add_banner(v, "ban_e1", 20.0, 15.0, 0.0, -1.57, M_BANNER, M_WOOD, M_BRONZE)
+    _add_banner(v, "ban_e2", 20.0, -2.0, 0.0, 3.14, M_BANNER, M_WOOD, M_BRONZE)
+
+    # ------------------------------------------ Monumental Carved Obelisk Pillar
+    ox, oy = -15.0, 17.5
+    c.append(_col_box("obelisk_c", f"{ox} {oy} 8.0 0 0 0", "4.4 4.4 16.0"))
+    v.extend([
+        _box("ob_b0", f"{ox} {oy} 0.70 0 0 0", "5.2 5.2 1.4", M_STONE_DARK),
+        _box("ob_b1", f"{ox} {oy} 1.80 0 0 0", "4.4 4.4 0.90", M_BRONZE),
+        _box("ob_s1", f"{ox} {oy} 6.90 0 0 0", "3.0 3.0 9.4", M_STONE),
+        _box("ob_band", f"{ox} {oy} 11.85 0 0 0", "3.5 3.5 0.55", M_BRONZE),
+        _box("ob_s2", f"{ox} {oy} 14.0 0 0 0", "2.1 2.1 3.8", M_RELIEF),
+        _mesh("ob_cap", "roof_tower.dae", f"{ox} {oy} 15.9 0 0 0", M_SLATE, scale="0.46 0.46 0.55"),
+        _cyl("ob_spire", f"{ox} {oy} 18.0 0 0 0", 0.30, 2.2, M_BRONZE),
+        _box("ob_beacon", f"{ox} {oy} 19.3 0 0 0", "0.52 0.52 0.52", M_LANTERN, shadow=False),
+    ])
+
+    # ----------------------------------------------------- Side Flight Pavilions
+    for name, wx, wy, sx, sy, sz, roof_dae in [
+        ("pav_n", 14.0, 22.0, 18.0, 11.0, 6.2, "roof_pav_n.dae"),
+        ("pav_s", -14.0, -24.0, 16.0, 10.0, 5.8, "roof_pav_s.dae"),
+    ]:
+        c.append(_col_box(f"{name}_c", f"{wx} {wy} {sz/2} 0 0 0", f"{sx} {sy} {sz}"))
+        side_y = wy - sy / 2 - 0.22 if wy > 0 else wy + sy / 2 + 0.22
+        v.extend([
+            _box(f"{name}_plinth", f"{wx} {wy} 0.45 0 0 0", f"{sx+1.6} {sy+1.6} 0.90", M_STONE_DARK),
+            _box(f"{name}_body", f"{wx} {wy} {sz/2+0.45} 0 0 0", f"{sx} {sy} {sz-0.9}", M_STONE),
+            _box(f"{name}_door", f"{wx} {side_y} 2.4 0 0 0", "4.8 0.28 4.2", M_WOOD),
+            _box(f"{name}_trim", f"{wx} {side_y} 4.75 0 0 0", "5.8 0.36 0.48", M_BRONZE),
+            _mesh(f"{name}_roof", roof_dae, f"{wx} {wy} {sz + 0.15:.2f} 0 0 0", M_SLATE),
+            _box(f"{name}_ridge", f"{wx} {wy} {sz + 2.85:.2f} 0 0 0", f"{sx*0.62:.2f} 0.65 0.48", M_BRONZE),
+        ])
+        for px in (-sx / 2 + 0.65, 0.0, sx / 2 - 0.65):
+            v.append(_cyl(f"{name}_col_{px}", f"{wx+px:.2f} {side_y:.2f} {sz/2+0.3:.2f} 0 0 0", 0.32, sz - 0.4, M_CRIMSON))
+
+    # --------------------------------------- Fortified Perimeter Battlement Walls
+    wall_h = 8.4
+    c.extend([
+        _col_box("wall_w", "-42.0 0 4.2 0 0 0", "2.4 82.0 8.4"),
+        _col_box("wall_n", "0 38.0 4.2 0 0 0", "86.0 2.4 8.4"),
+        _col_box("wall_e", "42.0 0 4.2 0 0 0", "2.4 82.0 8.4"),
+        _col_box("wall_s", "0 -38.0 4.2 0 0 0", "86.0 2.4 8.4"),
+    ])
+    # Tiled perimeter stone walls so masonry blocks stay crisp & proportional (no stretching!)
+    for wy in (-27, 0, 27):
+        v.append(_box(f"wall_w_{wy}", f"-42.0 {wy} 4.2 0 0 0", "2.4 27.6 8.4", M_STONE))
+        v.append(_box(f"wall_e_{wy}", f"42.0 {wy} 4.2 0 0 0", "2.4 27.6 8.4", M_STONE))
+    for wx in (-28.5, 0, 28.5):
+        v.append(_box(f"wall_n_{wx}", f"{wx} 38.0 4.2 0 0 0", "29.0 2.4 8.4", M_STONE))
+        v.append(_box(f"wall_s_{wx}", f"{wx} -38.0 4.2 0 0 0", "29.0 2.4 8.4", M_STONE))
+    for y in range(-36, 37, 4):
+        v.append(_box(f"mw_{y}", f"-42.0 {y} {wall_h+0.75:.2f} 0 0 0", "1.4 2.0 1.5", M_STONE_DARK))
+        v.append(_box(f"me_{y}", f"42.0 {y} {wall_h+0.75:.2f} 0 0 0", "1.4 2.0 1.5", M_STONE_DARK))
+    for x in range(-38, 39, 4):
+        v.append(_box(f"mn_{x}", f"{x} 38.0 {wall_h+0.75:.2f} 0 0 0", "2.0 1.4 1.5", M_STONE_DARK))
+        v.append(_box(f"ms_{x}", f"{x} -38.0 {wall_h+0.75:.2f} 0 0 0", "2.0 1.4 1.5", M_STONE_DARK))
+
+    # Corner Watchtowers with TRUE curved pagoda roofs
+    for i, (tx, ty) in enumerate([(-42, 38), (42, 38), (42, -38), (-42, -38)]):
+        v.extend([
+            _box(f"wt_{i}_b", f"{tx} {ty} 6.2 0 0 0", "7.6 7.6 12.4", M_STONE),
+            _box(f"wt_{i}_c", f"{tx} {ty} 12.5 0 0 0", "8.2 8.2 0.45", M_BRONZE),
+            _box(f"wt_{i}_t", f"{tx} {ty} 13.8 0 0 0", "6.4 6.4 2.4", M_CRIMSON),
+            _mesh(f"wt_{i}_r", "roof_tower.dae", f"{tx} {ty} 15.0 0 0 0", M_SLATE),
+        ])
+
+    # Organic Multi-Branch Courtyard Trees
+    for i, (tx, ty, yaw, sc) in enumerate([
+        (-4.0, 22.5, 0.3, 1.05),
+        (24.5, 11.5, 1.2, 1.15),
+        (28.0, -10.5, 2.1, 0.95),
+        (-26.5, 22.5, 0.8, 1.10),
+        (5.5, -24.5, 1.7, 1.0),
+    ]):
+        v.extend([
+            _cyl(f"tr_b_{i}", f"{tx} {ty} 0.32 0 0 0", 1.9, 0.64, M_STONE_DARK),
+            _mesh(f"tr_t_{i}", "tree_trunk.dae", f"{tx} {ty} 0.50 0 0 {yaw:.2f}", M_BARK, scale=f"{sc} {sc} {sc}"),
+            _mesh(f"tr_c_{i}", "tree_canopy.dae", f"{tx} {ty} {4.2*sc:.2f} 0 0 {yaw:.2f}", M_FOLIAGE, scale=f"{sc} {sc} {sc}"),
+        ])
+
+    # Courtyard Stone Lantern Pillars
+    for i, (lx, ly) in enumerate([(-7.5, -4.5), (-7.5, 4.5), (7.5, 11.5), (18.5, -6.5)]):
+        v.extend([
+            _box(f"braz_{i}_p", f"{lx} {ly} 1.4 0 0 0", "0.52 0.52 2.8", M_STONE_DARK),
+            _box(f"braz_{i}_l", f"{lx} {ly} 3.05 0 0 0", "0.48 0.48 0.52", M_LANTERN, shadow=False),
+            _box(f"braz_{i}_c", f"{lx} {ly} 3.52 0 0 0", "0.96 0.96 0.24", M_SLATE),
+        ])
+
     sdf = f"""<?xml version="1.0" ?>
 <sdf version="1.11">
   <model name="BaseEnvironment">
     <static>true</static>
     <link name="env_link">
-{collisions}
-{visuals}
+{chr(10).join(c)}
+{chr(10).join(v)}
     </link>
   </model>
 </sdf>
 """
     cfg = """<model>
   <name>BaseEnvironment</name>
-  <version>1.1</version>
+  <version>4.0</version>
   <sdf version="1.11">env.sdf</sdf>
   <author><name>Bones Systems</name></author>
-  <description>Brutalist overcast military base with collision geometry</description>
+  <description>HD cinematic fortified stone citadel courtyard with curved pagoda roofs, organic trees, and circular bronze landing medallions</description>
 </model>
 """
     (MODEL / "env.sdf").write_text(sdf, encoding="utf-8")
@@ -567,8 +350,7 @@ def build_env_sdf() -> Path:
     return MODEL / "env.sdf"
 
 
-def camera(name: str, pose: str, fov: float = 1.05, w: int = 640, h: int = 360,
-           yaw: float = 0.0, pitch: float = 0.0, rate: int = 5) -> str:
+def _camera(name: str, pose: str, fov: float, yaw: float, pitch: float, rate: int) -> str:
     return f"""  <model name="{name}">
     <static>true</static>
     <pose>{pose}</pose>
@@ -577,8 +359,8 @@ def camera(name: str, pose: str, fov: float = 1.05, w: int = 640, h: int = 360,
         <pose>0 0 0 0 {pitch} {yaw}</pose>
         <camera>
           <horizontal_fov>{fov}</horizontal_fov>
-          <image><width>{w}</width><height>{h}</height><format>R8G8B8</format></image>
-          <clip><near>0.05</near><far>260</far></clip>
+          <image><width>640</width><height>360</height><format>R8G8B8</format></image>
+          <clip><near>0.25</near><far>190</far></clip>
         </camera>
         <always_on>1</always_on>
         <update_rate>{rate}</update_rate>
@@ -591,22 +373,20 @@ def camera(name: str, pose: str, fov: float = 1.05, w: int = 640, h: int = 360,
 def build_world() -> Path:
     WORLDS.mkdir(parents=True, exist_ok=True)
     cams = "\n".join([
-        # Overview: elevated 3/4 shot of PAD-01, Bones, hangar and tower
-        camera("cam_overview", "14 -16 8.5 0 0 0", fov=1.15,
-               yaw=2.29, pitch=0.38, rate=8),
-        # Pad close-up: front-quarter inspection of Bones on PAD-01
-        camera("cam_pad_closeup", "3.1 -3.2 2.0 0 0 0", fov=1.05,
-               yaw=2.34, pitch=0.30, rate=6),
-        # Hangar & perimeter establishing shot
-        camera("cam_hangar", "4 -12 4.5 0 0 0", fov=1.1,
-               yaw=2.73, pitch=0.015, rate=4),
-        # Second landing pad and warehouses
-        camera("cam_pad2", "22 -25 5.0 0 0 0", fov=1.1,
-               yaw=2.20, pitch=0.32, rate=4),
+        _camera("cam_overview", "13 -14 7.8 0 0 0", fov=1.15, yaw=2.34, pitch=0.34, rate=4),
+        _camera("cam_pad_closeup", "2.15 -2.25 1.32 0 0 0", fov=1.00, yaw=2.35, pitch=0.36, rate=3),
+        _camera("cam_hangar", "5 -11 4.5 0 0 0", fov=1.12, yaw=2.76, pitch=0.02, rate=1),
+        _camera("cam_pad2", "22 -24 4.8 0 0 0", fov=1.10, yaw=2.25, pitch=0.32, rate=1),
     ])
     world = f"""<?xml version="1.0" ?>
 <sdf version="1.11">
   <world name="bones_base">
+    <gui fullscreen="0">
+      <camera name="user_camera">
+        <pose>2.35 -2.45 1.42 0 0.34 2.34</pose>
+      </camera>
+    </gui>
+
     <physics name="4ms" type="ignored">
       <max_step_size>0.004</max_step_size>
       <real_time_factor>1.0</real_time_factor>
@@ -626,43 +406,44 @@ def build_world() -> Path:
       <linear_velocity>0.9 -0.45 0.0</linear_velocity>
     </wind>
 
+    <!-- Cinematic golden-hour overcast sky + dramatic 3-point lighting -->
     <scene>
-      <ambient>0.44 0.48 0.54 1</ambient>
-      <background>0.46 0.50 0.56 1</background>
-      <!-- Note: <sky> is omitted because Gazebo Sim 10 + Ogre2 on VMware SVGA
-           draws the sky dome in front of scene geometry. -->
-      <fog>
-        <color>0.46 0.50 0.56 1</color>
-        <type>linear</type><start>22</start><end>125</end>
-      </fog>
+      <ambient>0.58 0.50 0.41 1</ambient>
+      <background>0.50 0.42 0.33 1</background>
       <shadows>true</shadows>
       <grid>false</grid>
     </scene>
 
-    <light type="directional" name="overcast_sun">
+    <light type="directional" name="golden_sun">
       <cast_shadows>true</cast_shadows>
-      <diffuse>0.46 0.50 0.57 1</diffuse>
-      <specular>0.10 0.12 0.15 1</specular>
-      <direction>-0.32 0.42 -0.85</direction>
+      <diffuse>0.82 0.74 0.60 1</diffuse>
+      <specular>0.30 0.24 0.16 1</specular>
+      <direction>-0.42 0.34 -0.84</direction>
     </light>
-    <light type="point" name="pad_light_n">
-      <pose>-7.0 12.0 8.8 0 0 0</pose>
-      <diffuse>0.78 0.85 0.95 1</diffuse><specular>0.2 0.25 0.3 1</specular>
-      <attenuation><range>24</range><constant>1.0</constant><linear>0.15</linear><quadratic>0.02</quadratic></attenuation>
-      <intensity>2.4</intensity><cast_shadows>false</cast_shadows>
+    <light type="point" name="cool_sky_rim">
+      <pose>-14.0 -16.0 16.0 0 0 0</pose>
+      <diffuse>0.40 0.50 0.66 1</diffuse><specular>0.18 0.22 0.30 1</specular>
+      <attenuation><range>65</range><constant>0.35</constant><linear>0.02</linear><quadratic>0.002</quadratic></attenuation>
+      <cast_shadows>false</cast_shadows>
     </light>
-    <light type="point" name="pad_light_s">
-      <pose>18.0 -6.0 8.8 0 0 0</pose>
-      <diffuse>0.78 0.85 0.95 1</diffuse><specular>0.2 0.25 0.3 1</specular>
-      <attenuation><range>24</range><constant>1.0</constant><linear>0.15</linear><quadratic>0.02</quadratic></attenuation>
-      <intensity>2.4</intensity><cast_shadows>false</cast_shadows>
+    <light type="point" name="lantern_warm_w">
+      <pose>-8.5 3.5 5.5 0 0 0</pose>
+      <diffuse>0.72 0.50 0.24 1</diffuse><specular>0.20 0.12 0.06 1</specular>
+      <attenuation><range>32</range><constant>0.40</constant><linear>0.04</linear><quadratic>0.005</quadratic></attenuation>
+      <cast_shadows>false</cast_shadows>
+    </light>
+    <light type="point" name="hero_key">
+      <pose>2.5 -2.5 2.8 0 0 0</pose>
+      <diffuse>0.74 0.66 0.56 1</diffuse><specular>0.46 0.40 0.30 1</specular>
+      <attenuation><range>12</range><constant>0.40</constant><linear>0.08</linear><quadratic>0.018</quadratic></attenuation>
+      <cast_shadows>false</cast_shadows>
     </light>
 
     <plugin filename="gz-sim-physics-system" name="gz::sim::systems::Physics"/>
     <plugin filename="gz-sim-user-commands-system" name="gz::sim::systems::UserCommands"/>
     <plugin filename="gz-sim-scene-broadcaster-system" name="gz::sim::systems::SceneBroadcaster"/>
     <plugin filename="gz-sim-sensors-system" name="gz::sim::systems::Sensors">
-      <render_engine>ogre2</render_engine>
+      <render_engine>ogre</render_engine>
     </plugin>
     <plugin filename="gz-sim-imu-system" name="gz::sim::systems::Imu"/>
     <plugin filename="gz-sim-navsat-system" name="gz::sim::systems::NavSat"/>
@@ -687,8 +468,8 @@ def build_world() -> Path:
     <plugin filename="gz-sim-particle-emitter-system" name="gz::sim::systems::ParticleEmitter"/>
 
     <include><uri>model://BaseEnvironment</uri></include>
-    <!-- Bones spawns resting cleanly on PAD-01 (pad top 0.095 + foot offset 0.265 = 0.360) -->
-    <include><uri>model://Bones</uri><pose>0 0 0.360 0 0 0.40</pose></include>
+    <!-- Bones rests cleanly on PAD-01 (disc top 0.096 + skid bottom offset 0.266 = 0.362) -->
+    <include><uri>model://Bones</uri><pose>0 0 0.362 0 0 0.45</pose></include>
 
 {cams}
   </world>
@@ -700,15 +481,10 @@ def build_world() -> Path:
 
 
 def main() -> None:
-    import os
-    if os.environ.get("BONES_SDF_ONLY") != "1":
-        counts = build_environment()
-        print(f"Base environment: {len(counts)} meshes, {sum(counts.values())} triangles")
-        for k, v in counts.items():
-            print(f"  {k:20s} {v:6d}")
-    build_env_sdf()
+    env = build_env_sdf()
     world = build_world()
-    print("World:", world)
+    print("Wrote", env)
+    print("Wrote", world)
 
 
 if __name__ == "__main__":
