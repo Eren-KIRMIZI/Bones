@@ -2,7 +2,7 @@
 
 A multi-layer robotics simulation project built on **ROS 2 Lyrical**, **Gazebo Sim 10 (Jetty)**, and a native **HD Turkish PySide6 Desktop Control Panel**.
 
-> **Safety & Scope Notice:** Bones is an unarmed, non-combat autonomous observation and zone-marking UAV simulation. The optional **Cinematic VFX** module consists strictly of standalone visual-only simulation events (light trail, flash flare, layered smoke/flame plume, survey marker beacon) with no weapon, ammunition, explosive, or attack mechanics.
+> **Scope Notice:** Bones is an unarmed, non-combat autonomous observation and route-survey UAV simulation focused on physics-backed flight control, obstacle avoidance, live telemetry/sensors, and FPV/gimbal observation.
 
 ---
 
@@ -10,9 +10,9 @@ A multi-layer robotics simulation project built on **ROS 2 Lyrical**, **Gazebo S
 
 | Layer | Directory | Responsibility |
 | --- | --- | --- |
-| **Gazebo Sim 10** | `assets/`, `tools/` | Procedural **Bones** UAV mesh & PBR textures, brutalist overcast military base world (`bones_base.sdf`), collisions, multicopter motor physics, wind effects, IMU/NavSat/cameras, standalone VFX models |
-| **ROS 2 Lyrical** | `src/bones_sim/` | `ros_gz_bridge` config, physics-backed `flight_controller`, autonomous `mission_manager`, standalone `vfx_manager`, native `desktop_gui` |
-| **Desktop GUI** | `src/bones_sim/bones_sim/desktop_gui.py` | Standalone HD Turkish PySide6 control panel with real Gazebo drone portrait, real overhead aerial minimap route drawing, holdable `W/A/S/D` buttons + keyboard teleop, Auto Mode, Visual FX, and Logs |
+| **Gazebo Sim 10** | `assets/`, `tools/` | Procedural **Bones** UAV mesh & PBR textures, unified **Bones Sanctuary — Citadel Valley** world (`bones_base.sdf`), collisions, multicopter motor physics, IMU/NavSat/cameras |
+| **ROS 2 Lyrical** | `src/bones_sim/` | `ros_gz_bridge` config, PID + obstacle-avoidance `flight_controller`, autonomous `mission_manager`, native `desktop_gui` |
+| **Desktop GUI** | `src/bones_sim/bones_sim/desktop_gui.py` | Standalone HD Turkish PySide6 control panel with real Gazebo drone portrait, real overhead aerial minimap route drawing, holdable `W/A/S/D` buttons + keyboard teleop, Auto Mode, live FPV/Gimbal camera & sensors, live telemetry graphs, mission history, and logs |
 
 ---
 
@@ -70,7 +70,8 @@ Independent visual-only Gazebo entities paired with GCS camera shake, lens flash
 - **Hava Haritası:** Gerçek Gazebo üstten görünümü üzerinde sol tık ile sarı elmas rota noktaları ekleyin; sağ tık ile son noktayı silin.
 - **Manuel Uçuş:** Basılı tutulabilen **W / A / S / D**, **Q / E**, **+Z / -Z** butonları **veya** klavye (`WASD`/Ok tuşları, `Q`/`E`, `Space`/`Shift`).
 - **Rotalar ve Oto:** Özel rotaları kaydedin/yükleyin (`~/.local/share/bones/routes.json`), modu seçin ve **Otomatik Modu Başlat**'a basın.
-- **Görsel Efekt:** Bağımsız görsel simülasyon efektleri (`IŞIK İZİ`, `PARLAMA FLAŞI`, `SİS BULUTU`, `SİNEMATİK PATLAMA`, `İŞARET DARBESİ`).
+- **Kamera ve Sensörler:** Canlı FPV (burun) / Gimbal kamera görüntüsü, IMU, GPS, barometre, pusula ve en yakın engel mesafesi / kaçınma durumu.
+- **Grafikler ve Geçmiş:** Canlı irtifa, yer hızı, batarya ve ortalama motor RPM grafikleri ile kalıcı görev geçmişi tablosu (`~/.local/share/bones/mission_history.json`).
 
 ---
 

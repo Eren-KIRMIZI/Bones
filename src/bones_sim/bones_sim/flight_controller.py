@@ -80,13 +80,18 @@ class BonesFlightController(Node):
         self.wind = {"vx": 0.9, "vy": -0.45, "speed": 1.01, "deg": 333.4}
         self.motor_rpms = [0.0, 0.0, 0.0, 0.0]
 
-        # Targets
+        # Targets & PID / smoothing state
         self.target_alt = config.DEFAULT_TAKEOFF_ALT
         self.manual_hold_z: float | None = None
         self.goto_target: tuple[float, float, float, float | None] | None = None
         self.manual_twist = (0.0, 0.0, 0.0, 0.0)
         self.manual_stamp = 0.0
         self.imu_gyro = [0.0, 0.0, 0.0]
+        self._alt_int = 0.0
+        self._last_cmd = [0.0, 0.0, 0.0, 0.0]  # vx, vy, vz, wz (body frame)
+        self.avoidance_active = False
+        self.avoidance_nearest = ("-", 99.0)
+        self._last_avoid_alert = 0.0
 
         # Mission snapshot echoed into telemetry
         self.mission_info: dict = {"status": "IDLE", "phase": "STANDBY", "waypoints": []}
@@ -288,12 +293,146 @@ class BonesFlightController(Node):
         self.enable_pub.publish(m)
 
     def _publish_zero(self) -> None:
+        self._last_cmd = [0.0, 0.0, 0.0, 0.0]
+        self._alt_int = 0.0
+        self.avoidance_active = False
         self.cmd_vel_pub.publish(Twist())
 
     def _world_to_body_xy(self, wx: float, wy: float) -> tuple[float, float]:
         yaw = self.rpy[2]
         c, s = math.cos(yaw), math.sin(yaw)
         return (c * wx + s * wy, -s * wx + c * wy)
+
+    def _body_to_world_xy(self, bx: float, by: float) -> tuple[float, float]:
+        yaw = self.rpy[2]
+        c, s = math.cos(yaw), math.sin(yaw)
+        return (c * bx - s * by, s * bx + c * by)
+
+    def _obstacle_boxes(self) -> list[tuple[str, float, float, float, float, float]]:
+        """Axis-aligned Citadel Valley obstacle footprints: (label, x0, y0, x1, y1, max_h)."""
+        boxes: list[tuple[str, float, float, float, float, float]] = [
+            ("KALE ANA BİNA", -36.0, -12.0, -16.0, 12.0, 15.0),
+            ("KUZEY PAVYON", 2.0, 15.5, 18.0, 25.5, 9.5),
+            ("DOĞU PAVYON", 19.75, 7.75, 29.25, 19.25, 9.5),
+            ("DİKİLİTAŞ", -18.0, 15.5, -13.2, 20.3, 13.0),
+            ("OBS-01 PANOSU", 17.8, 0.3, 19.4, 4.7, 5.2),
+            # North fortress wall + watchtower perimeter
+            ("KUZEY SUR", -40.0, 28.6, 40.0, 34.0, 14.0),
+        ]
+        return boxes
+
+    def _nearest_obstacle_info(self) -> tuple[str, float, float, float]:
+        """Return (name, clearance_m, nx, ny) pointing AWAY from closest active structure."""
+        px, py, pz = self.pos[0], self.pos[1], self.pos[2]
+        best_name, best_d, best_nx, best_ny = "DIŞ SINIR", 99.0, 0.0, 0.0
+
+        for name, x0, y0, x1, y1, max_h in self._obstacle_boxes():
+            if pz > max_h + 1.8:
+                continue  # Safe overflight clearance above roof
+            cx = max(x0, min(px, x1))
+            cy = max(y0, min(py, y1))
+            dx, dy = px - cx, py - cy
+            d = math.hypot(dx, dy)
+            if d < 1e-4:
+                # Inside box — push out toward nearest edge
+                dl, dr, db, dt = px - x0, x1 - px, py - y0, y1 - py
+                m = min(dl, dr, db, dt)
+                if m == dl:
+                    nx, ny = -1.0, 0.0
+                elif m == dr:
+                    nx, ny = 1.0, 0.0
+                elif m == db:
+                    nx, ny = 0.0, -1.0
+                else:
+                    nx, ny = 0.0, 1.0
+                d = 0.0
+            else:
+                nx, ny = dx / d, dy / d
+            if d < best_d:
+                best_name, best_d, best_nx, best_ny = name, d, nx, ny
+
+        # Outer horizontal geofence boundaries
+        if abs(px) > config.GEOFENCE_XY - 6.0:
+            gd = max(0.0, config.GEOFENCE_XY - abs(px))
+            if gd < best_d:
+                best_name, best_d, best_nx, best_ny = "GÜVENLİ SINIR", gd, (-1.0 if px > 0 else 1.0), 0.0
+        if py < -config.GEOFENCE_XY + 6.0:
+            gd = max(0.0, config.GEOFENCE_XY + py)
+            if gd < best_d:
+                best_name, best_d, best_nx, best_ny = "GÜVENLİ SINIR", gd, 0.0, 1.0
+        return best_name, best_d, best_nx, best_ny
+
+    def _apply_obstacle_avoidance(
+        self, wx: float, wy: float, mode: str, now: float
+    ) -> tuple[float, float]:
+        """Smooth potential-field + tangent-slide avoidance around Citadel walls & buildings."""
+        name, d, nx, ny = self._nearest_obstacle_info()
+        self.avoidance_nearest = (name, round(d, 2))
+        warn_r = 4.4 if mode in ("MISSION", "RTH") else 3.2
+        safe_r = 2.0
+
+        if d >= warn_r:
+            self.avoidance_active = False
+            return wx, wy
+
+        self.avoidance_active = True
+        if (now - self._last_avoid_alert) > 3.5:
+            self._emit_alert("UYARI", f"Engel kaçınma aktif — {name} ({d:.1f} m)")
+            self._last_avoid_alert = now
+
+        # Repulsive weight scales smoothly from 0 at warn_r to 1.0 at safe_r
+        t = _clamp((warn_r - d) / max(0.5, warn_r - safe_r), 0.0, 1.35)
+        dot_into = wx * nx + wy * ny  # negative means moving toward obstacle
+
+        if dot_into < 0.0:
+            # Cancel component pushing into wall smoothly
+            cancel = min(1.0, t)
+            wx -= cancel * dot_into * nx
+            wy -= cancel * dot_into * ny
+
+        # Active repulsive push away from surface
+        push = 1.65 * (t ** 1.3)
+        wx += nx * push
+        wy += ny * push
+
+        # In autonomous MISSION/RTH, add gentle tangent slide so drone flows around corners
+        if mode in ("MISSION", "RTH") and self.goto_target is not None:
+            tx_t, ty_t = -ny, nx
+            gdx = self.goto_target[0] - self.pos[0]
+            gdy = self.goto_target[1] - self.pos[1]
+            if (tx_t * gdx + ty_t * gdy) < 0.0:
+                tx_t, ty_t = -tx_t, -ty_t
+            slide = 1.25 * min(1.0, t)
+            wx += tx_t * slide
+            wy += ty_t * slide
+
+        return _clamp(wx, -3.5, 3.5), _clamp(wy, -3.5, 3.5)
+
+    def _alt_pid(self, target_z: float, dt: float, vmax: float = 1.6) -> float:
+        """Stable PID altitude controller with anti-windup and velocity damping."""
+        err = target_z - self.pos[2]
+        if abs(err) < 1.2:
+            self._alt_int = _clamp(self._alt_int + err * dt, -1.5, 1.5)
+        else:
+            self._alt_int *= 0.90
+        out = 1.55 * err + 0.18 * self._alt_int - 0.36 * self.vel[2]
+        return _clamp(out, -vmax, vmax)
+
+    def _slew_cmd(self, tx: float, ty: float, tz: float, tw: float, dt: float) -> Twist:
+        """Smooth acceleration slew-rate limiter for crisp, oscillation-free flight."""
+        max_axy = 3.4 * dt
+        max_az = 2.4 * dt
+        max_aw = 2.2 * dt
+        lx, ly, lz, lw = self._last_cmd
+        nx = lx + _clamp(tx - lx, -max_axy, max_axy)
+        ny = ly + _clamp(ty - ly, -max_axy, max_axy)
+        nz = lz + _clamp(tz - lz, -max_az, max_az)
+        nw = lw + _clamp(tw - lw, -max_aw, max_aw)
+        self._last_cmd = [nx, ny, nz, nw]
+        cmd = Twist()
+        cmd.linear.x, cmd.linear.y, cmd.linear.z = nx, ny, nz
+        cmd.angular.z = nw
+        return cmd
 
     def _control_step(self) -> None:
         now = time.monotonic()
@@ -318,45 +457,46 @@ class BonesFlightController(Node):
         self.battery_v = 21.0 + 4.2 * (self.battery_pct / 100.0) - min(0.9, self.battery_a * 0.015)
 
         if not self.armed or self.mode in ("DISARMED", "EMERGENCY_STOP"):
+            self.avoidance_active = False
+            name, d, _, _ = self._nearest_obstacle_info()
+            self.avoidance_nearest = (name, round(d, 2))
             self._publish_zero()
             return
 
-        # Keep motors enabled while armed
-        cmd = Twist()
-
         if self.mode == "ARMED":
+            self.avoidance_active = False
             self._publish_zero()
             return
 
         if self.mode == "PAUSED":
+            self.avoidance_active = False
             self._publish_zero()
             return
 
+        tx = ty = tz = tw = 0.0
+
         if self.mode == "TAKING_OFF":
-            err_z = self.target_alt - self.pos[2]
-            cmd.linear.z = _clamp(err_z * 1.15, -0.5, 1.8)
-            if abs(err_z) < 0.18:
+            tz = self._alt_pid(self.target_alt, dt, vmax=1.8)
+            if abs(self.target_alt - self.pos[2]) < 0.16 and abs(self.vel[2]) < 0.35:
                 self.mode = "HOVERING"
-                self.manual_hold_z = self.pos[2]
+                self.manual_hold_z = self.target_alt
                 self._emit_alert("BİLGİ", f"Askıda dengelendi ({self.pos[2] - config.PAD_TOP_Z:.1f} m AGL)")
 
         elif self.mode == "MANUAL":
             if (now - self.manual_stamp) < 0.55:
                 vx, vy, vz, wz = self.manual_twist
-                # Geofence guard
-                if abs(self.pos[0]) > config.GEOFENCE_XY and (self.pos[0] * vx > 0):
-                    vx = 0.0
-                if abs(self.pos[1]) > config.GEOFENCE_XY and (self.pos[1] * vy > 0):
-                    vy = 0.0
                 if self.pos[2] > config.PAD_TOP_Z + config.MAX_ALT and vz > 0:
                     vz = 0.0
-                # Gentle altitude-hold assist when flying horizontally with W/A/S/D
+                # Convert manual body velocity → world, run obstacle avoidance, convert back
+                wx, wy = self._body_to_world_xy(vx, vy)
+                wx, wy = self._apply_obstacle_avoidance(wx, wy, "MANUAL", now)
+                tx, ty = self._world_to_body_xy(wx, wy)
                 if abs(vz) < 0.02 and self.manual_hold_z is not None:
-                    vz = _clamp((self.manual_hold_z - self.pos[2]) * 1.35, -0.8, 0.9)
+                    tz = self._alt_pid(self.manual_hold_z, dt, vmax=1.1)
                 else:
                     self.manual_hold_z = self.pos[2]
-                cmd.linear.x, cmd.linear.y, cmd.linear.z = vx, vy, vz
-                cmd.angular.z = wz
+                    tz = vz
+                tw = wz
             else:
                 self.mode = "HOVERING"
                 self.manual_hold_z = self.pos[2]
@@ -370,52 +510,39 @@ class BonesFlightController(Node):
                 self._set_enable(False)
                 self._emit_alert("BİLGİ", "İniş tamamlandı — motorlar kapatıldı")
                 return
-            descent = -0.9 if agl > 1.2 else -0.42
-            cmd.linear.z = descent
+            tz = -0.92 if agl > 1.2 else -0.40
 
         elif self.mode in ("MISSION", "RTH") and self.goto_target is not None:
-            tx, ty, tz, tyaw = self.goto_target
-            dx, dy, dz = tx - self.pos[0], ty - self.pos[1], tz - self.pos[2]
+            gx, gy, gz, gyaw = self.goto_target
+            dx, dy = gx - self.pos[0], gy - self.pos[1]
             dist_xy = math.hypot(dx, dy)
-            wx = _clamp(dx * 0.72, -3.2, 3.2)
-            wy = _clamp(dy * 0.72, -3.2, 3.2)
-            bx, by = self._world_to_body_xy(wx, wy)
-            cmd.linear.x = bx
-            cmd.linear.y = by
-            cmd.linear.z = _clamp(dz * 0.95, -1.2, 1.4)
+            wx = _clamp(dx * 0.80 - 0.18 * self.vel[0], -3.1, 3.1)
+            wy = _clamp(dy * 0.80 - 0.18 * self.vel[1], -3.1, 3.1)
+            wx, wy = self._apply_obstacle_avoidance(wx, wy, self.mode, now)
+            tx, ty = self._world_to_body_xy(wx, wy)
+            tz = self._alt_pid(gz, dt, vmax=1.45)
             if dist_xy > 1.0:
                 desired_yaw = math.atan2(dy, dx)
-                cmd.angular.z = _clamp(_wrap_angle(desired_yaw - self.rpy[2]) * 1.1, -0.75, 0.75)
-            elif tyaw is not None:
-                cmd.angular.z = _clamp(_wrap_angle(tyaw - self.rpy[2]) * 1.0, -0.6, 0.6)
-            if self.mode == "RTH" and dist_xy < 0.55 and abs(dz) < 0.45:
+                tw = _clamp(_wrap_angle(desired_yaw - self.rpy[2]) * 1.15 - 0.18 * self.ang_vel[2], -0.78, 0.78)
+            elif gyaw is not None:
+                tw = _clamp(_wrap_angle(gyaw - self.rpy[2]) * 1.05 - 0.18 * self.ang_vel[2], -0.62, 0.62)
+            if self.mode == "RTH" and dist_xy < 0.55 and abs(gz - self.pos[2]) < 0.45:
                 self.goto_target = None
                 self.mode = "LANDING"
                 self._emit_alert("BİLGİ", "PAD-01 üzerine ulaşıldı — iniş başlatılıyor")
 
         else:
-            # HOVERING (keep altitude locked smoothly)
-            cmd = Twist()
+            # HOVERING — PID-locked altitude & gentle obstacle keep-out
+            wx, wy = self._apply_obstacle_avoidance(0.0, 0.0, "MANUAL", now)
+            tx, ty = self._world_to_body_xy(wx, wy)
             if self.manual_hold_z is not None:
-                cmd.linear.z = _clamp((self.manual_hold_z - self.pos[2]) * 1.1, -0.6, 0.6)
+                tz = self._alt_pid(self.manual_hold_z, dt, vmax=0.9)
 
+        cmd = self._slew_cmd(tx, ty, tz, tw, dt)
         self.cmd_vel_pub.publish(cmd)
 
     def _nearest_obstacle_dist(self) -> float:
-        """Compute closest horizontal clearance to known Citadel structures / walls."""
-        px, py = self.pos[0], self.pos[1]
-        best = 99.0
-        for bl in config.BASE_MAP_FEATURES.get("buildings", []):
-            x0, y0 = float(bl["x"]), float(bl["y"])
-            x1, y1 = x0 + float(bl["w"]), y0 + float(bl["h"])
-            cx = max(x0, min(px, x1))
-            cy = max(y0, min(py, y1))
-            d = math.hypot(px - cx, py - cy)
-            if d < best:
-                best = d
-        # North wall y ~ 29, outer geofence edge
-        best = min(best, max(0.0, 29.0 - py), max(0.0, config.GEOFENCE_XY - abs(px)))
-        return round(best, 2)
+        return self._nearest_obstacle_info()[1]
 
     def _publish_telemetry(self) -> None:
         agl = max(0.0, self.pos[2] - config.GROUND_REST_Z)
@@ -470,6 +597,8 @@ class BonesFlightController(Node):
                 "baro_hpa": baro_hpa,
                 "alt_msl": round(abs_alt, 1),
                 "obstacle_dist": obs_dist,
+                "obstacle_name": self.avoidance_nearest[0],
+                "avoidance_active": self.avoidance_active,
                 "mag_hdg": round((math.degrees(self.rpy[2]) + 360.0) % 360.0, 1),
             },
             "battery": {

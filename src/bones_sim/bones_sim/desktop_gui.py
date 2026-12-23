@@ -7,11 +7,12 @@
 - Etkileşimli hava haritası: sol tık ile rota çiz, sağ tık ile son noktayı sil, canlı koordinat
 - Basılı tutulabilen W/A/S/D, Q/E, +Z/-Z butonları ve pencere geneli klavye kontrolü
 - Otomatik Mod: çizilen/kayıtlı rota, tüm işaret noktaları (MARK-01..04) veya OBS-01 gözlemi
-- Bağımsız görsel efektler (Görsel Efekt sekmesi) — silah, mühimmat veya saldırı mekaniği içermez
+- Canlı kamera (FPV/Gimbal), anlık sensörler, canlı telemetri grafikleri ve görev geçmişi
 """
 
 from __future__ import annotations
 
+from collections import deque
 import json
 import math
 import os
@@ -439,7 +440,6 @@ class AerialMiniMapWidget(QWidget):
         self.setMouseTracking(True)
         self.waypoints: list[dict] = []
         self.telemetry: dict = {}
-        self.active_vfx: list[dict] = []
         self.default_alt = 4.2
         self.stay_safe = True
         self.hover_world: tuple[float, float] | None = None
@@ -522,13 +522,6 @@ class AerialMiniMapWidget(QWidget):
             p3 = self._to_px(-44, coord)
             p4 = self._to_px(44, coord)
             p.drawLine(p3, p4)
-
-        # Active VFX pulse rings
-        for v in self.active_vfx:
-            pt = self._to_px(float(v.get("x", 0)), float(v.get("y", 0)))
-            p.setBrush(QBrush(QColor(235, 155, 52, 40)))
-            p.setPen(QPen(QColor("#f0a03a"), 1.8))
-            p.drawEllipse(pt, 11, 11)
 
         # Live flight trail with crisp dark backing
         trail = self.telemetry.get("trail", [])
@@ -634,14 +627,109 @@ class AerialMiniMapWidget(QWidget):
         p.end()
 
 
+class LiveChartWidget(QWidget):
+    """Zero-dependency HD scrolling telemetry chart (matte charcoal utility aesthetic)."""
+
+    def __init__(self, title: str, unit: str, color_hex: str, y_min: float = 0.0, y_max: float = 10.0, maxlen: int = 90, parent=None) -> None:
+        super().__init__(parent)
+        self.setMinimumHeight(98)
+        self._title = title
+        self._unit = unit
+        self._color = QColor(color_hex)
+        self._base_min = float(y_min)
+        self._base_max = float(y_max)
+        self._data: deque[float] = deque(maxlen=maxlen)
+
+    def push(self, value: float) -> None:
+        self._data.append(float(value))
+        self.update()
+
+    def clear(self) -> None:
+        self._data.clear()
+        self.update()
+
+    def paintEvent(self, event) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        w, h = float(self.width()), float(self.height())
+        r = QRectF(0.5, 0.5, w - 1.0, h - 1.0)
+        p.fillRect(r, QColor("#15181b"))
+
+        pad_l, pad_r, pad_t, pad_b = 42.0, 8.0, 22.0, 8.0
+        cw = max(10.0, w - pad_l - pad_r)
+        ch = max(10.0, h - pad_t - pad_b)
+
+        # Dynamic scaling with nice floor/ceiling padding
+        if self._data:
+            dmin = min(self._base_min, min(self._data))
+            dmax = self._base_max if self._unit == "%" else max(self._base_max, max(self._data) * 1.10)
+            if dmax - dmin < 0.5:
+                dmax = dmin + 1.0
+            cur = self._data[-1]
+        else:
+            dmin, dmax, cur = self._base_min, self._base_max, 0.0
+
+        # Subtle horizontal grid lines + left axis labels
+        p.setFont(QFont("DejaVu Sans Mono", 6.8))
+        for i in range(4):
+            frac = i / 3.0
+            gy = pad_t + ch * (1.0 - frac)
+            gv = dmin + (dmax - dmin) * frac
+            p.setPen(QPen(QColor("#262b31"), 1.0))
+            p.drawLine(QPointF(pad_l, gy), QPointF(pad_l + cw, gy))
+            p.setPen(QColor("#7e8690"))
+            fmt = f"{gv:.0f}" if dmax >= 50 else f"{gv:.1f}"
+            p.drawText(QRectF(2.0, gy - 6.0, pad_l - 6.0, 12.0), Qt.AlignRight | Qt.AlignVCenter, fmt)
+
+        # Plot polyline + soft translucent area fill
+        if len(self._data) > 1:
+            n = len(self._data)
+            pts: list[QPointF] = []
+            for idx, val in enumerate(self._data):
+                px = pad_l + (idx / max(1, n - 1)) * cw
+                py = pad_t + (1.0 - (val - dmin) / max(1e-6, dmax - dmin)) * ch
+                pts.append(QPointF(px, max(pad_t, min(pad_t + ch, py))))
+            line_path = QPainterPath()
+            line_path.moveTo(pts[0])
+            for pt in pts[1:]:
+                line_path.lineTo(pt)
+            fill_path = QPainterPath(line_path)
+            fill_path.lineTo(pts[-1].x(), pad_t + ch)
+            fill_path.lineTo(pts[0].x(), pad_t + ch)
+            fill_path.closeSubpath()
+            fc = QColor(self._color)
+            fc.setAlpha(46)
+            p.fillPath(fill_path, QBrush(fc))
+            p.setBrush(Qt.NoBrush)
+            p.setPen(QPen(self._color, 1.8))
+            p.drawPath(line_path)
+            # Current dot
+            p.setBrush(QBrush(self._color))
+            p.setPen(QPen(QColor("#111315"), 1.0))
+            p.drawEllipse(pts[-1], 2.8, 2.8)
+
+        # Header title + live readout
+        p.setPen(QColor("#c7cdd5"))
+        p.setFont(QFont("Noto Sans", 8.0, QFont.Bold))
+        p.drawText(QRectF(8, 3, w * 0.55, 16), Qt.AlignLeft | Qt.AlignVCenter, self._title)
+        p.setPen(self._color.lighter(115))
+        p.setFont(QFont("DejaVu Sans Mono", 8.2, QFont.Bold))
+        vfmt = f"{cur:.0f} {self._unit}" if dmax >= 100 else f"{cur:.1f} {self._unit}"
+        p.drawText(QRectF(w * 0.45, 3, w * 0.55 - 8, 16), Qt.AlignRight | Qt.AlignVCenter, vfmt)
+
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(QColor("#3c424a"), 1.0))
+        p.drawRect(r)
+        p.end()
+
+
 class RosBridgeWorker(Node):
     """Masaüstü arayüzü için arka plan ROS 2 iletişim düğümü."""
 
-    def __init__(self, on_telem, on_alert, on_vfx, on_image=None) -> None:
+    def __init__(self, on_telem, on_alert, on_image=None) -> None:
         super().__init__("bones_desktop_gui")
         self._on_telem = on_telem
         self._on_alert = on_alert
-        self._on_vfx = on_vfx
         self._on_image = on_image
         self._cam_sub = None
         self._cam_topic = ""
@@ -650,11 +738,9 @@ class RosBridgeWorker(Node):
         self.cmd_pub = self.create_publisher(String, "/bones/cmd", 20)
         self.manual_pub = self.create_publisher(Twist, "/bones/manual_vel", 20)
         self.mission_pub = self.create_publisher(String, "/bones/mission_cmd", 10)
-        self.vfx_pub = self.create_publisher(String, "/bones/vfx_cmd", 10)
 
         self.create_subscription(String, "/bones/telemetry", self._cb_telem, 20)
         self.create_subscription(String, "/bones/alerts", self._cb_alert, 20)
-        self.create_subscription(String, "/bones/vfx_event", self._cb_vfx, 20)
 
     def set_camera_topic(self, topic: str | None) -> None:
         """Lazy camera subscribe: only renders in Gazebo while Kamera tab is open."""
@@ -699,34 +785,10 @@ class RosBridgeWorker(Node):
         except Exception:
             pass
 
-    def _cb_vfx(self, msg: String) -> None:
-        try:
-            self._on_vfx(json.loads(msg.data))
-        except Exception:
-            pass
-
-    def send_cmd(self, payload: dict) -> None:
-        m = String()
-        m.data = json.dumps(payload)
-        self.cmd_pub.publish(m)
-
-    def send_manual(self, vx: float, vy: float, vz: float, wz: float) -> None:
-        t = Twist()
-        t.linear.x = float(vx)
-        t.linear.y = float(vy)
-        t.linear.z = float(vz)
-        t.angular.z = float(wz)
-        self.manual_pub.publish(t)
-
     def send_mission(self, payload: dict) -> None:
         m = String()
         m.data = json.dumps(payload)
         self.mission_pub.publish(m)
-
-    def send_vfx(self, payload: dict) -> None:
-        m = String()
-        m.data = json.dumps(payload)
-        self.vfx_pub.publish(m)
 
 
 class CameraHudWidget(QWidget):
@@ -799,7 +861,6 @@ class CameraHudWidget(QWidget):
 class BonesDesktopWindow(QMainWindow):
     sig_telem = Signal(dict)
     sig_alert = Signal(dict)
-    sig_vfx = Signal(dict)
     sig_image = Signal(QImage)
 
     def __init__(self, ros_node: RosBridgeWorker) -> None:
@@ -821,8 +882,9 @@ class BonesDesktopWindow(QMainWindow):
 
         self.sig_telem.connect(self._update_telemetry)
         self.sig_alert.connect(self._append_alert)
-        self.sig_vfx.connect(self._update_vfx)
         self.sig_image.connect(self._update_camera_frame)
+        self._last_hist_key = ""
+        self._last_chart_ts = 0.0
 
         self._teleop_timer = QTimer(self)
         self._teleop_timer.setInterval(100)
@@ -938,7 +1000,7 @@ class BonesDesktopWindow(QMainWindow):
         self.tabs.addTab(self._build_main_tab(), "Ana Kontrol")
         self.tabs.addTab(self._build_routes_tab(), "Rotalar ve Oto")
         self.tabs.addTab(self._build_sensors_tab(), "Kamera ve Sensörler")
-        self.tabs.addTab(self._build_vfx_tab(), "Görsel Efekt")
+        self.tabs.addTab(self._build_charts_tab(), "Grafikler ve Geçmiş")
         self.tabs.addTab(self._build_logs_tab(), "Kayıtlar")
         self.tabs.currentChanged.connect(self._on_tab_changed)
         body.addWidget(self.tabs, 1)
@@ -1256,45 +1318,51 @@ class BonesDesktopWindow(QMainWindow):
     def _update_camera_frame(self, qimg: QImage) -> None:
         self.cam_hud.set_frame(qimg)
 
-    # ---------------- Sekme 4: Bağımsız Görsel Efektler
-    def _build_vfx_tab(self) -> QWidget:
+    # ---------------- Sekme 4: Canlı Telemetri Grafikleri & Görev Geçmişi
+    def _build_charts_tab(self) -> QWidget:
         w = QWidget()
         lay = QVBoxLayout(w)
         lay.setContentsMargins(10, 10, 10, 10)
         lay.setSpacing(8)
 
-        note = QLabel("Bağımsız görsel simülasyon efektleri (silah, mühimmat veya patlayıcı mekaniği içermez).")
-        note.setStyleSheet("color: #9ea6b0; font-size: 10.5px;")
-        lay.addWidget(note)
+        gb_g = QGroupBox("Canlı Telemetri Grafikleri")
+        gg = QGridLayout(gb_g)
+        gg.setSpacing(7)
+        self.ch_alt = LiveChartWidget("İrtifa (AGL)", "m", "#5fa8dc", 0.0, 8.0)
+        self.ch_spd = LiveChartWidget("Yer Hızı", "m/sn", "#4cb896", 0.0, 5.0)
+        self.ch_bat = LiveChartWidget("Batarya", "%", "#d9a441", 0.0, 100.0)
+        self.ch_rpm = LiveChartWidget("Ortalama Motor RPM", "RPM", "#cf6a58", 0.0, 8000.0)
+        gg.addWidget(self.ch_alt, 0, 0)
+        gg.addWidget(self.ch_spd, 0, 1)
+        gg.addWidget(self.ch_bat, 1, 0)
+        gg.addWidget(self.ch_rpm, 1, 1)
+        lay.addWidget(gb_g, 5)
 
-        gb = QGroupBox("Sinematik Görsel Efektler")
-        g = QGridLayout(gb)
-        g.setSpacing(7)
-        fx = [
-            ("IŞIK İZİ", {"effect": "light_trail", "x": 6.0, "y": -2.0, "z": 4.2, "label": "IŞIK İZİ"}, 0, 0),
-            ("PARLAMA FLAŞI", {"effect": "impact_flare", "x": 8.0, "y": -4.0, "z": 0.1, "label": "PARLAMA FLAŞI"}, 0, 1),
-            ("SİS BULUTU", {"effect": "mist_plume", "x": 8.0, "y": -3.0, "z": 0.2, "label": "SİS BULUTU"}, 1, 0),
-            ("SİNEMATİK PATLAMA", {"effect": "cinematic_burst", "x": 10.0, "y": 7.0, "z": 0.05, "label": "SİNEMATİK PATLAMA"}, 1, 1),
-            ("İŞARET DARBESİ", {"effect": "marker_pulse", "x": 0.0, "y": 0.0, "z": 0.1, "label": "İŞARET DARBESİ"}, 2, 0),
-            ("TÜM EFEKTLERİ TEMİZLE", {"action": "RESET"}, 2, 1),
-        ]
-        for label, payload, r, c in fx:
-            b = QPushButton(label)
-            b.setMinimumHeight(34)
-            b.clicked.connect(lambda _=False, pl=payload: self.ros.send_vfx(pl))
-            g.addWidget(b, r, c)
-        lay.addWidget(gb)
-
-        self.tbl_vfx = QTableWidget(0, 3)
-        self.tbl_vfx.setHorizontalHeaderLabels(["Efekt", "Konum (X, Y)", "Süre"])
-        self.tbl_vfx.setAlternatingRowColors(True)
-        self.tbl_vfx.setEditTriggers(QTableWidget.NoEditTriggers)
-        self.tbl_vfx.verticalHeader().setVisible(False)
-        self.tbl_vfx.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
-        self.tbl_vfx.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeToContents)
-        self.tbl_vfx.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeToContents)
-        lay.addWidget(self.tbl_vfx, 1)
+        gb_h = QGroupBox("Görev Geçmişi")
+        hl = QVBoxLayout(gb_h)
+        hl.setContentsMargins(6, 12, 6, 6)
+        hl.setSpacing(4)
+        self.tbl_history = QTableWidget(0, 6)
+        self.tbl_history.setHorizontalHeaderLabels(["Görev", "Durum", "Süre", "Nokta", "İşaret", "Saat"])
+        self.tbl_history.setAlternatingRowColors(True)
+        self.tbl_history.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.tbl_history.setSelectionBehavior(QTableWidget.SelectRows)
+        self.tbl_history.verticalHeader().setVisible(False)
+        self.tbl_history.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
+        for col in range(1, 6):
+            self.tbl_history.horizontalHeader().setSectionResizeMode(col, QHeaderView.ResizeToContents)
+        hl.addWidget(self.tbl_history, 1)
+        btn_clr_ch = QPushButton("Grafikleri Sıfırla")
+        btn_clr_ch.setFixedSize(130, 24)
+        btn_clr_ch.setStyleSheet("padding: 2px 6px;")
+        btn_clr_ch.clicked.connect(self._clear_charts)
+        hl.addWidget(btn_clr_ch, 0, Qt.AlignRight)
+        lay.addWidget(gb_h, 4)
         return w
+
+    def _clear_charts(self) -> None:
+        for ch in (self.ch_alt, self.ch_spd, self.ch_bat, self.ch_rpm):
+            ch.clear()
 
     # ---------------- Sekme 4: Sistem Kayıtları
     def _build_logs_tab(self) -> QWidget:
@@ -1575,9 +1643,45 @@ class BonesDesktopWindow(QMainWindow):
         self.lbl_baro.setText(f"BARO: {sens.get('baro_hpa', 910.2):.1f} hPa · {sens.get('alt_msl', 900.0):.1f} m")
         self.lbl_mag.setText(f"PUSULA: {sens.get('mag_hdg', att.get('yaw_deg', 0)):05.1f}° · RÜZGAR: {wnd.get('speed', 0):.1f}")
         obs_d = float(sens.get("obstacle_dist", 99.0))
-        obs_tag = "YAKIN!" if obs_d < 3.0 else ("DİKKAT" if obs_d < 6.0 else "GÜVENLİ")
-        self.lbl_obs.setText(f"ENGEL MESAFE: {obs_d:.1f} m ({obs_tag})")
+        obs_name = str(sens.get("obstacle_name", "-"))
+        avoid_on = bool(sens.get("avoidance_active", False))
+        obs_tag = "KAÇINMA AKTİF!" if avoid_on else ("DİKKAT" if obs_d < 6.0 else "GÜVENLİ")
+        self.lbl_obs.setText(f"ENGEL: {obs_d:.1f} m · {obs_name} [{obs_tag}]")
+        obs_border = "#c94c48" if avoid_on else ("#b88b32" if obs_d < 6.0 else "#30353c")
+        self.lbl_obs.setStyleSheet(
+            f"font-family: 'DejaVu Sans Mono', monospace; font-size: 10.5px; "
+            f"color: {'#ffdedd' if avoid_on else '#dce1e8'}; background-color: #191c1f; "
+            f"border: 1px solid {obs_border}; border-radius: 2px; padding: 4px 7px;"
+        )
         self.cam_hud.set_telemetry(t)
+
+        # Feed live scrolling charts (~4 Hz)
+        now_m = time.monotonic()
+        if (now_m - self._last_chart_ts) >= 0.25:
+            self._last_chart_ts = now_m
+            self.ch_alt.push(float(pos.get("alt_agl", 0.0)))
+            self.ch_spd.push(float(vel.get("ground_speed", 0.0)))
+            self.ch_bat.push(float(bat_info.get("pct", 100.0)))
+            avg_rpm = sum(float(r) for r in rpms[:4]) / max(1, len(rpms[:4]))
+            self.ch_rpm.push(avg_rpm)
+
+        # Sync mission history table when new record arrives
+        hist = msn.get("history", []) or []
+        hkey = f"{len(hist)}:{hist[0].get('id', '') if hist else ''}"
+        if hkey != self._last_hist_key:
+            self._last_hist_key = hkey
+            self.tbl_history.setRowCount(0)
+            for rec in hist:
+                row = self.tbl_history.rowCount()
+                self.tbl_history.insertRow(row)
+                st = MISSION_TR.get(str(rec.get("status", "")), str(rec.get("status", "")))
+                ts_s = time.strftime("%H:%M:%S", time.localtime(float(rec.get("finished_at", time.time()))))
+                self.tbl_history.setItem(row, 0, QTableWidgetItem(str(rec.get("name", rec.get("id", "")))))
+                self.tbl_history.setItem(row, 1, QTableWidgetItem(st))
+                self.tbl_history.setItem(row, 2, QTableWidgetItem(f"{float(rec.get('duration_s', 0)):.0f} sn"))
+                self.tbl_history.setItem(row, 3, QTableWidgetItem(str(rec.get("waypoints", 0))))
+                self.tbl_history.setItem(row, 4, QTableWidgetItem(str(rec.get("marked", 0))))
+                self.tbl_history.setItem(row, 5, QTableWidgetItem(ts_s))
 
         if self.recording:
             px, py = float(pos.get("x", 0.0)), float(pos.get("y", 0.0))
@@ -1587,18 +1691,6 @@ class BonesDesktopWindow(QMainWindow):
 
         self.minimap.telemetry = t
         self.minimap.update()
-
-    def _update_vfx(self, d: dict) -> None:
-        active = d.get("active", []) or []
-        self.minimap.active_vfx = active
-        self.minimap.update()
-        self.tbl_vfx.setRowCount(0)
-        for v in active:
-            r = self.tbl_vfx.rowCount()
-            self.tbl_vfx.insertRow(r)
-            self.tbl_vfx.setItem(r, 0, QTableWidgetItem(str(v.get("label", v.get("effect", "")))))
-            self.tbl_vfx.setItem(r, 1, QTableWidgetItem(f"{v.get('x', 0):.1f}, {v.get('y', 0):.1f}"))
-            self.tbl_vfx.setItem(r, 2, QTableWidgetItem(f"{v.get('duration', 0):.1f} sn"))
 
     def _append_alert(self, a: dict) -> None:
         ts = time.strftime("%H:%M:%S", time.localtime(float(a.get("ts", time.time()))))
@@ -1615,7 +1707,6 @@ def main(args=None) -> None:
     node = RosBridgeWorker(
         on_telem=lambda d: win_holder[0].sig_telem.emit(d) if win_holder else None,
         on_alert=lambda d: win_holder[0].sig_alert.emit(d) if win_holder else None,
-        on_vfx=lambda d: win_holder[0].sig_vfx.emit(d) if win_holder else None,
         on_image=lambda q: win_holder[0].sig_image.emit(q) if win_holder else None,
     )
     win = BonesDesktopWindow(node)

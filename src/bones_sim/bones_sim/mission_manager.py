@@ -23,7 +23,6 @@ class BonesMissionManager(Node):
     def __init__(self) -> None:
         super().__init__("bones_mission_manager")
         self.cmd_pub = self.create_publisher(String, "/bones/cmd", 10)
-        self.vfx_pub = self.create_publisher(String, "/bones/vfx_cmd", 10)
         self.state_pub = self.create_publisher(String, "/bones/mission_state", 10)
         self.alert_pub = self.create_publisher(String, "/bones/alerts", 10)
 
@@ -49,7 +48,7 @@ class BonesMissionManager(Node):
 
         self.create_timer(0.25, self._tick)
         self.create_timer(0.4, self._publish_state)
-        self.get_logger().info("Bones mission manager online")
+        self.get_logger().info("Bones görev yöneticisi hazır")
 
     def _load_history(self) -> list[dict]:
         try:
@@ -79,11 +78,6 @@ class BonesMissionManager(Node):
         m.data = json.dumps(payload)
         self.cmd_pub.publish(m)
 
-    def _send_vfx(self, payload: dict) -> None:
-        m = String()
-        m.data = json.dumps(payload)
-        self.vfx_pub.publish(m)
-
     def _on_telemetry(self, msg: String) -> None:
         try:
             d = json.loads(msg.data)
@@ -103,7 +97,7 @@ class BonesMissionManager(Node):
         if action == "START":
             wps = data.get("waypoints", [])
             if not wps:
-                self._emit_alert("WARN", "Mission start ignored — no waypoints selected")
+                self._emit_alert("UYARI", "Görev başlatılamadı — rota noktası seçilmedi")
                 return
             self.waypoints = [
                 {
@@ -115,8 +109,8 @@ class BonesMissionManager(Node):
                 }
                 for i, w in enumerate(wps)
             ]
-            self.mission_id = f"MSN-{int(time.time()) % 100000:05d}"
-            self.mission_name = str(data.get("name", f"Survey {self.mission_id}"))
+            self.mission_id = f"GRV-{int(time.time()) % 100000:05d}"
+            self.mission_name = str(data.get("name", f"Devriye {self.mission_id}"))
             self.dwell_sec = max(1.5, min(15.0, float(data.get("dwell_sec", 4.0))))
             self.auto_mark = bool(data.get("auto_mark", True))
             self.auto_rth = bool(data.get("auto_rth", True))
@@ -127,14 +121,14 @@ class BonesMissionManager(Node):
             self.status = "CLIMBING"
             self._send_fc({"action": "ARM"})
             self._send_fc({"action": "TAKEOFF", "alt": max(3.5, self.waypoints[0]["z"])})
-            self._emit_alert("INFO", f"Mission {self.mission_id} started ({len(self.waypoints)} waypoint(s))")
+            self._emit_alert("BİLGİ", f"{self.mission_id} görevi başladı ({len(self.waypoints)} nokta)")
 
         elif action == "PAUSE":
             if self.status in ("CLIMBING", "TRANSIT", "OBSERVING", "MARKING", "RETURNING"):
                 self._prev_status = self.status
                 self.status = "PAUSED"
                 self._send_fc({"action": "PAUSE"})
-                self._emit_alert("WARN", f"Mission {self.mission_id} paused")
+                self._emit_alert("UYARI", f"{self.mission_id} görevi duraklatıldı")
 
         elif action == "RESUME":
             if self.status == "PAUSED":
@@ -144,13 +138,13 @@ class BonesMissionManager(Node):
                 if self.status == "TRANSIT" and self.wp_index < len(self.waypoints):
                     wp = self.waypoints[self.wp_index]
                     self._send_fc({"action": "GOTO", "x": wp["x"], "y": wp["y"], "z": wp["z"], "mode": "MISSION"})
-                self._emit_alert("INFO", f"Mission {self.mission_id} resumed")
+                self._emit_alert("BİLGİ", f"{self.mission_id} görevi devam ediyor")
 
         elif action == "ABORT":
             if self.status not in ("IDLE", "COMPLETED", "ABORTED"):
                 self._finish("ABORTED")
                 self._send_fc({"action": "LAND"})
-                self._emit_alert("WARN", "Mission aborted — controlled safe landing initiated")
+                self._emit_alert("UYARI", "Görev iptal edildi — güvenli iniş başlatıldı")
 
         elif action == "CLEAR":
             if self.status in ("IDLE", "COMPLETED", "ABORTED"):
@@ -190,7 +184,7 @@ class BonesMissionManager(Node):
                 self.status = "TRANSIT"
                 self.phase_started = now
                 self._send_fc({"action": "GOTO", "x": wp["x"], "y": wp["y"], "z": wp["z"], "mode": "MISSION"})
-                self._emit_alert("INFO", f"Transit to {wp['id']} ({wp['x']:.1f}, {wp['y']:.1f})")
+                self._emit_alert("BİLGİ", f"{wp['id']} noktasına gidiliyor ({wp['x']:.1f}, {wp['y']:.1f})")
 
         elif self.status == "TRANSIT":
             wp = self.waypoints[self.wp_index]
@@ -199,7 +193,7 @@ class BonesMissionManager(Node):
             if dist < 0.85 and dz < 0.75:
                 self.status = "OBSERVING"
                 self.phase_started = now
-                self._emit_alert("INFO", f"Arrived at {wp['id']} — optical observation active")
+                self._emit_alert("BİLGİ", f"{wp['id']} noktasına ulaşıldı — gözlem yapılıyor")
 
         elif self.status == "OBSERVING":
             if (now - self.phase_started) >= self.dwell_sec:
@@ -207,20 +201,13 @@ class BonesMissionManager(Node):
                 if self.auto_mark and wp.get("mark", True):
                     self.status = "MARKING"
                     self.phase_started = now
-                    self._send_vfx({
-                        "effect": "marker_pulse",
-                        "x": wp["x"],
-                        "y": wp["y"],
-                        "z": 0.05,
-                        "label": wp["id"],
-                    })
                     self.marked_points.append({"id": wp["id"], "x": wp["x"], "y": wp["y"], "ts": time.time()})
-                    self._emit_alert("INFO", f"Zone {wp['id']} visually marked")
+                    self._emit_alert("BİLGİ", f"{wp['id']} noktası kaydedildi/işaretlendi")
                 else:
                     self._advance_waypoint(now)
 
         elif self.status == "MARKING":
-            if (now - self.phase_started) >= 1.6:
+            if (now - self.phase_started) >= 1.2:
                 self._advance_waypoint(now)
 
         elif self.status == "RETURNING":
@@ -228,8 +215,7 @@ class BonesMissionManager(Node):
             agl = self.pos[2] - config.GROUND_REST_Z
             if self.flight_mode == "DISARMED" or (dist_home < 0.9 and agl < 0.25):
                 self._finish("COMPLETED")
-                self._send_vfx({"effect": "marker_pulse", "x": 0.0, "y": 0.0, "z": 0.1, "label": "HOME"})
-                self._emit_alert("INFO", f"Mission {self.mission_id} completed — safely landed on PAD-01")
+                self._emit_alert("BİLGİ", f"{self.mission_id} görevi tamamlandı — PAD-01'e güvenli iniş")
 
     def _advance_waypoint(self, now: float) -> None:
         self.wp_index += 1
@@ -238,16 +224,16 @@ class BonesMissionManager(Node):
             self.status = "TRANSIT"
             self.phase_started = now
             self._send_fc({"action": "GOTO", "x": wp["x"], "y": wp["y"], "z": wp["z"], "mode": "MISSION"})
-            self._emit_alert("INFO", f"Proceeding to {wp['id']} ({wp['x']:.1f}, {wp['y']:.1f})")
+            self._emit_alert("BİLGİ", f"Sonraki nokta: {wp['id']} ({wp['x']:.1f}, {wp['y']:.1f})")
         elif self.auto_rth:
             self.status = "RETURNING"
             self.phase_started = now
             self._send_fc({"action": "RTH"})
-            self._emit_alert("INFO", "All waypoints surveyed — returning to PAD-01")
+            self._emit_alert("BİLGİ", "Tüm noktalar tamamlandı — PAD-01'e dönülüyor")
         else:
             self._finish("COMPLETED")
             self._send_fc({"action": "PAUSE"})
-            self._emit_alert("INFO", f"Mission {self.mission_id} completed — holding position")
+            self._emit_alert("BİLGİ", f"{self.mission_id} görevi tamamlandı — askıda bekleniyor")
 
     def _publish_state(self) -> None:
         payload = {

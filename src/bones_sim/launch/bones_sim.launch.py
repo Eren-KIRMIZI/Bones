@@ -1,4 +1,4 @@
-"""Unified launch file for Bones: Gazebo Sim 10, ros_gz_bridge, flight stack, VFX, and native Desktop GUI."""
+"""Unified launch file for Bones: Gazebo Sim 10, ros_gz_bridge, flight stack, and native Desktop GUI."""
 
 from __future__ import annotations
 
@@ -68,13 +68,6 @@ def generate_launch_description() -> LaunchDescription:
             package="bones_sim",
             executable="mission_manager",
             name="bones_mission_manager",
-            output="screen",
-        ),
-        Node(
-            package="bones_sim",
-            executable="vfx_manager",
-            name="bones_vfx_manager",
-            parameters=[{"models_dir": models_dir}],
             output="screen",
         ),
         Node(
