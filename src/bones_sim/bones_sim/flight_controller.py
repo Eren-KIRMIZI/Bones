@@ -11,7 +11,8 @@ import rclpy
 from rclpy.node import Node
 from geometry_msgs.msg import Twist, Vector3
 from nav_msgs.msg import Odometry
-from sensor_msgs.msg import Imu, JointState, NavSatFix
+from rclpy.qos import qos_profile_sensor_data
+from sensor_msgs.msg import Imu, JointState, LaserScan, NavSatFix
 from std_msgs.msg import Bool, String
 
 from bones_sim import config
@@ -57,6 +58,7 @@ class BonesFlightController(Node):
         self.create_subscription(Imu, "/bones/imu", self._on_imu, 20)
         self.create_subscription(NavSatFix, "/bones/navsat", self._on_navsat, 10)
         self.create_subscription(JointState, "/bones/joint_states", self._on_joints, 10)
+        self.create_subscription(LaserScan, "/bones/scan", self._on_scan, qos_profile_sensor_data)
         self.create_subscription(Vector3, "/bones/wind", self._on_wind, 5)
 
         # Commands from GCS / mission manager
@@ -92,6 +94,11 @@ class BonesFlightController(Node):
         self.avoidance_active = False
         self.avoidance_nearest = ("-", 99.0)
         self._last_avoid_alert = 0.0
+        self._low_bat_triggered = False
+        self.lidar_min_dist = 99.0
+        self.lidar_points: list[list[float]] = []  # world XY hit points for minimap
+        self.lidar_stamp = 0.0
+        self._last_manual_vz = 0.0
 
         # Mission snapshot echoed into telemetry
         self.mission_info: dict = {"status": "IDLE", "phase": "STANDBY", "waypoints": []}
@@ -157,6 +164,31 @@ class BonesFlightController(Node):
                     if f"rotor_{idx}" in name:
                         # gazebo slows visual rotor spin by rotorVelocitySlowdownSim=10
                         self.motor_rpms[idx] = round(abs(msg.velocity[i]) * 10.0 * 60.0 / (2.0 * math.pi), 0)
+
+    def _on_scan(self, msg: LaserScan) -> None:
+        if not msg.ranges:
+            return
+        n = len(msg.ranges)
+        step = max(1, n // 36)
+        px, py = self.pos[0], self.pos[1]
+        yaw = self.rpy[2]
+        min_r = 99.0
+        pts: list[list[float]] = []
+        r_min = max(0.85, float(msg.range_min))
+        r_max = min(28.0, float(msg.range_max))
+        for i, rng in enumerate(msg.ranges):
+            if not math.isfinite(rng) or rng < r_min or rng > r_max:
+                continue
+            if rng < min_r:
+                min_r = float(rng)
+            if i % step == 0:
+                ang = yaw + float(msg.angle_min) + i * float(msg.angle_increment)
+                wx = px + rng * math.cos(ang)
+                wy = py + rng * math.sin(ang)
+                pts.append([round(wx, 1), round(wy, 1)])
+        self.lidar_min_dist = round(min_r, 2)
+        self.lidar_points = pts[:36]
+        self.lidar_stamp = time.monotonic()
 
     def _on_wind(self, msg: Vector3) -> None:
         spd = math.hypot(msg.x, msg.y)
@@ -309,17 +341,11 @@ class BonesFlightController(Node):
         return (c * bx - s * by, s * bx + c * by)
 
     def _obstacle_boxes(self) -> list[tuple[str, float, float, float, float, float]]:
-        """Axis-aligned Citadel Valley obstacle footprints: (label, x0, y0, x1, y1, max_h)."""
-        boxes: list[tuple[str, float, float, float, float, float]] = [
-            ("KALE ANA BİNA", -36.0, -12.0, -16.0, 12.0, 15.0),
-            ("KUZEY PAVYON", 2.0, 15.5, 18.0, 25.5, 9.5),
-            ("DOĞU PAVYON", 19.75, 7.75, 29.25, 19.25, 9.5),
-            ("DİKİLİTAŞ", -18.0, 15.5, -13.2, 20.3, 13.0),
-            ("OBS-01 PANOSU", 17.8, 0.3, 19.4, 4.7, 5.2),
-            # North fortress wall + watchtower perimeter
-            ("KUZEY SUR", -40.0, 28.6, 40.0, 34.0, 14.0),
+        """Axis-aligned Citadel Valley obstacle footprints from shared config."""
+        return [
+            (str(o["name"]), float(o["x0"]), float(o["y0"]), float(o["x1"]), float(o["y1"]), float(o["max_h"]))
+            for o in config.OBSTACLES
         ]
-        return boxes
 
     def _nearest_obstacle_info(self) -> tuple[str, float, float, float]:
         """Return (name, clearance_m, nx, ny) pointing AWAY from closest active structure."""
@@ -411,11 +437,11 @@ class BonesFlightController(Node):
     def _alt_pid(self, target_z: float, dt: float, vmax: float = 1.6) -> float:
         """Stable PID altitude controller with anti-windup and velocity damping."""
         err = target_z - self.pos[2]
-        if abs(err) < 1.2:
-            self._alt_int = _clamp(self._alt_int + err * dt, -1.5, 1.5)
+        if abs(err) < 1.6:
+            self._alt_int = _clamp(self._alt_int + err * dt, -2.0, 2.0)
         else:
-            self._alt_int *= 0.90
-        out = 1.55 * err + 0.18 * self._alt_int - 0.36 * self.vel[2]
+            self._alt_int *= 0.92
+        out = 1.85 * err + 0.24 * self._alt_int - 0.44 * self.vel[2]
         return _clamp(out, -vmax, vmax)
 
     def _slew_cmd(self, tx: float, ty: float, tz: float, tw: float, dt: float) -> Twist:
@@ -456,6 +482,16 @@ class BonesFlightController(Node):
         self.battery_pct = max(0.0, self.battery_pct - (self.battery_a * dt * 2.5) / 79200.0 * 100.0)
         self.battery_v = 21.0 + 4.2 * (self.battery_pct / 100.0) - min(0.9, self.battery_a * 0.015)
 
+        # Low-battery auto-RTH failsafe (triggers once per flight when airborne)
+        if airborne and self.armed and self.battery_pct <= config.LOW_BATTERY_RTH_PCT:
+            if not self._low_bat_triggered and self.mode not in ("RTH", "LANDING", "EMERGENCY_STOP"):
+                self._low_bat_triggered = True
+                self.goto_target = (config.HOME_POS[0], config.HOME_POS[1], max(self.pos[2], config.PAD_TOP_Z + 4.0), 0.40)
+                self.mode = "RTH"
+                self._emit_alert("KRİTİK", f"Düşük batarya (%{self.battery_pct:.0f}) — otomatik EVE DÖN aktif!")
+        elif self.battery_pct > config.LOW_BATTERY_RTH_PCT + 5.0:
+            self._low_bat_triggered = False
+
         if not self.armed or self.mode in ("DISARMED", "EMERGENCY_STOP"):
             self.avoidance_active = False
             name, d, _, _ = self._nearest_obstacle_info()
@@ -491,15 +527,20 @@ class BonesFlightController(Node):
                 wx, wy = self._body_to_world_xy(vx, vy)
                 wx, wy = self._apply_obstacle_avoidance(wx, wy, "MANUAL", now)
                 tx, ty = self._world_to_body_xy(wx, wy)
-                if abs(vz) < 0.02 and self.manual_hold_z is not None:
-                    tz = self._alt_pid(self.manual_hold_z, dt, vmax=1.1)
+                # Smoothly lock altitude at peak position the moment vertical input stops
+                if abs(vz) < 0.02:
+                    if abs(self._last_manual_vz) >= 0.02 or self.manual_hold_z is None:
+                        self.manual_hold_z = max(config.PAD_TOP_Z + 1.0, self.pos[2])
+                    tz = self._alt_pid(self.manual_hold_z, dt, vmax=1.2)
                 else:
                     self.manual_hold_z = self.pos[2]
                     tz = vz
+                self._last_manual_vz = vz
                 tw = wz
             else:
                 self.mode = "HOVERING"
                 self.manual_hold_z = self.pos[2]
+                self._last_manual_vz = 0.0
 
         elif self.mode == "LANDING":
             agl = self.pos[2] - config.GROUND_REST_Z
@@ -600,6 +641,9 @@ class BonesFlightController(Node):
                 "obstacle_name": self.avoidance_nearest[0],
                 "avoidance_active": self.avoidance_active,
                 "mag_hdg": round((math.degrees(self.rpy[2]) + 360.0) % 360.0, 1),
+                "lidar_active": (time.monotonic() - self.lidar_stamp) < 2.0,
+                "lidar_min_dist": self.lidar_min_dist if (time.monotonic() - self.lidar_stamp) < 2.0 else obs_dist,
+                "lidar_points": self.lidar_points if (time.monotonic() - self.lidar_stamp) < 2.0 else [],
             },
             "battery": {
                 "pct": round(self.battery_pct, 1),

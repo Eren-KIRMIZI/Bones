@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 from collections import deque
+import csv
 import json
 import math
 import os
@@ -21,6 +22,9 @@ import sys
 import threading
 import time
 from pathlib import Path
+
+import cv2
+import numpy as np
 
 from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import (
@@ -54,6 +58,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QRadioButton,
     QSlider,
+    QSpinBox,
     QTableWidget,
     QTableWidgetItem,
     QTabWidget,
@@ -71,9 +76,12 @@ from sensor_msgs.msg import Image as RosImage
 from std_msgs.msg import String
 
 from bones_sim import config
+from bones_sim.path_planner import plan_path
 
 
 ROUTES_PATH = Path.home() / ".local" / "share" / "bones" / "routes.json"
+SNAPSHOT_DIR = Path.home() / ".local" / "share" / "bones" / "snapshots"
+EXPORT_DIR = Path.home() / ".local" / "share" / "bones" / "exports"
 
 
 def _resolve_ui_assets_dir() -> Path:
@@ -245,22 +253,24 @@ QPushButton#abortBtn {
     min-height: 30px;
     font-weight: 600;
 }
-QLineEdit, QDoubleSpinBox, QPlainTextEdit {
+QLineEdit, QDoubleSpinBox, QSpinBox, QPlainTextEdit {
     background-color: #16181a;
     color: #e2e6eb;
     border: 1px solid #40464e;
     border-radius: 2px;
     padding: 3px 6px;
 }
-QLineEdit:focus, QDoubleSpinBox:focus {
+QLineEdit:focus, QDoubleSpinBox:focus, QSpinBox:focus {
     border-color: #5c89b0;
 }
-QDoubleSpinBox::up-button, QDoubleSpinBox::down-button {
+QDoubleSpinBox::up-button, QDoubleSpinBox::down-button,
+QSpinBox::up-button, QSpinBox::down-button {
     width: 16px;
     background-color: #30343a;
     border: 1px solid #464c54;
 }
-QDoubleSpinBox::up-button:hover, QDoubleSpinBox::down-button:hover {
+QDoubleSpinBox::up-button:hover, QDoubleSpinBox::down-button:hover,
+QSpinBox::up-button:hover, QSpinBox::down-button:hover {
     background-color: #3c4149;
 }
 QTableWidget {
@@ -537,19 +547,45 @@ class AerialMiniMapWidget(QWidget):
             p.setPen(QPen(QColor("#69d2e8"), 1.8))
             p.drawPath(path)
 
-        # Drawn autonomous route (crisp shadowed dashed line + golden diamond waypoints)
+        # Live Lidar 360° scan hits (world XY metres)
+        lidar_pts = (self.telemetry.get("sensors") or {}).get("lidar_points", []) or []
+        if lidar_pts:
+            p.setBrush(QBrush(QColor(255, 118, 66, 220)))
+            p.setPen(QPen(QColor(20, 12, 10, 180), 0.7))
+            for lx, ly in lidar_pts:
+                lpt = self._to_px(float(lx), float(ly))
+                p.drawEllipse(lpt, 2.3, 2.3)
+
+        # Drawn autonomous route + A* collision-free detour preview
         if self.waypoints:
             pos = self.telemetry.get("position", {"x": 0.0, "y": 0.0})
-            prev = self._to_px(float(pos.get("x", 0.0)), float(pos.get("y", 0.0)))
-            route_path = QPainterPath()
-            route_path.moveTo(prev)
+            start_xy = (float(pos.get("x", 0.0)), float(pos.get("y", 0.0)))
+            astar_pts: list[tuple[float, float]] = [start_xy]
+            cur_xy = start_xy
             for wp in self.waypoints:
-                route_path.lineTo(self._to_px(wp["x"], wp["y"]))
+                seg = plan_path(cur_xy, (float(wp["x"]), float(wp["y"])), float(wp.get("z", self.default_alt)))
+                astar_pts.extend(seg)
+                cur_xy = (float(wp["x"]), float(wp["y"]))
+
+            # Smooth A* obstacle-avoiding route (emerald-cyan dashed)
+            ap = QPainterPath()
+            ap.moveTo(self._to_px(astar_pts[0][0], astar_pts[0][1]))
+            for ax, ay in astar_pts[1:]:
+                ap.lineTo(self._to_px(ax, ay))
             p.setBrush(Qt.NoBrush)
-            p.setPen(QPen(QColor(0, 0, 0, 165), 3.0, Qt.DashLine))
-            p.drawPath(route_path)
-            p.setPen(QPen(QColor("#f5de62"), 1.7, Qt.DashLine))
-            p.drawPath(route_path)
+            p.setPen(QPen(QColor(0, 0, 0, 165), 3.2, Qt.DashLine))
+            p.drawPath(ap)
+            p.setPen(QPen(QColor("#f5de62"), 1.75, Qt.DashLine))
+            p.drawPath(ap)
+
+            # Small hollow markers at A* detour corners
+            user_set = {(round(float(w["x"]), 1), round(float(w["y"]), 1)) for w in self.waypoints}
+            for ax, ay in astar_pts[1:]:
+                if (round(ax, 1), round(ay, 1)) not in user_set:
+                    apt = self._to_px(ax, ay)
+                    p.setBrush(QBrush(QColor("#4fd8a6")))
+                    p.setPen(QPen(QColor("#0f241c"), 1.0))
+                    p.drawEllipse(apt, 3.0, 3.0)
 
             for idx, wp in enumerate(self.waypoints):
                 pt = self._to_px(wp["x"], wp["y"])
@@ -805,22 +841,82 @@ class RosBridgeWorker(Node):
 
 
 class CameraHudWidget(QWidget):
-    """Canlı FPV / Gimbal kamera görüntüsü + sade havacılık HUD nişangâhı."""
+    """Canlı FPV / Gimbal kamera görüntüsü + OpenCV OBS-01 algılama ve havacılık HUD."""
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
         self.setMinimumSize(420, 220)
         self._pixmap: QPixmap | None = None
+        self._last_qimg: QImage | None = None
         self._telemetry: dict = {}
         self._cam_label = "FPV (BURUN)"
+        self.detect_enabled = True
+        self._det_box: tuple[int, int, int, int, float] | None = None  # x, y, w, h, conf (norm frame coords)
+        self._frame_size = (480, 270)
+
+    def _run_obs_detector(self, qimg: QImage) -> tuple[int, int, int, int, float] | None:
+        """Detect the concentric crimson/teal/gold OBS-01 optical checkpoint board via OpenCV."""
+        try:
+            rgb_img = qimg.convertToFormat(QImage.Format_RGB888)
+            w, h = rgb_img.width(), rgb_img.height()
+            if w < 32 or h < 32:
+                return None
+            self._frame_size = (w, h)
+            ptr = rgb_img.constBits()
+            arr = np.frombuffer(ptr, dtype=np.uint8, count=rgb_img.sizeInBytes()).reshape((h, rgb_img.bytesPerLine()))
+            rgb = arr[:, : w * 3].reshape((h, w, 3))
+            hsv = cv2.cvtColor(rgb, cv2.COLOR_RGB2HSV)
+
+            # Crimson rings (hue wraps around 0/180)
+            m1 = cv2.inRange(hsv, np.array([0, 95, 65]), np.array([12, 255, 255]))
+            m2 = cv2.inRange(hsv, np.array([166, 95, 65]), np.array([180, 255, 255]))
+            red_mask = cv2.bitwise_or(m1, m2)
+            # Subtle white board + teal/gold inner rings support check
+            teal_mask = cv2.inRange(hsv, np.array([68, 55, 45]), np.array([105, 255, 255]))
+            kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+            red_mask = cv2.morphologyEx(red_mask, cv2.MORPH_CLOSE, kernel)
+
+            contours, _ = cv2.findContours(red_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+            best = None
+            best_score = 0.0
+            for c in contours:
+                area = cv2.contourArea(c)
+                if area < 260 or area > (w * h * 0.65):
+                    continue
+                x, y, bw, bh = cv2.boundingRect(c)
+                aspect = bw / max(1.0, float(bh))
+                if aspect < 0.55 or aspect > 1.75:
+                    continue
+                roi_teal = cv2.countNonZero(teal_mask[y : y + bh, x : x + bw]) / max(1.0, float(bw * bh))
+                if roi_teal < 0.03:
+                    continue
+                fill_ratio = area / max(1.0, float(bw * bh))
+                score = min(0.99, 0.45 + 0.30 * min(1.0, roi_teal * 4.0) + 0.24 * fill_ratio)
+                if score > best_score:
+                    best_score = score
+                    best = (x, y, bw, bh, score)
+            return best
+        except Exception:
+            return None
 
     def set_frame(self, qimg: QImage) -> None:
+        self._last_qimg = qimg
         self._pixmap = QPixmap.fromImage(qimg)
+        self._det_box = self._run_obs_detector(qimg) if self.detect_enabled else None
         self.update()
+
+    def save_snapshot(self) -> Path | None:
+        if self._last_qimg is None:
+            return None
+        SNAPSHOT_DIR.mkdir(parents=True, exist_ok=True)
+        fp = SNAPSHOT_DIR / f"bones_{time.strftime('%Y%m%d_%H%M%S')}.png"
+        self.grab().save(str(fp))
+        return fp
 
     def set_camera_label(self, label: str) -> None:
         self._cam_label = label
         self._pixmap = None
+        self._det_box = None
         self.update()
 
     def set_telemetry(self, t: dict) -> None:
@@ -834,15 +930,36 @@ class CameraHudWidget(QWidget):
         r = QRectF(0.5, 0.5, self.width() - 1.0, self.height() - 1.0)
         p.fillRect(r, QColor("#121417"))
 
+        draw_rect = None
         if self._pixmap is not None and not self._pixmap.isNull():
             scaled = self._pixmap.scaled(self.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation)
             ox = (self.width() - scaled.width()) / 2.0
             oy = (self.height() - scaled.height()) / 2.0
+            draw_rect = QRectF(ox, oy, scaled.width(), scaled.height())
             p.drawPixmap(int(ox), int(oy), scaled)
         else:
             p.setPen(QColor("#8c949e"))
             p.setFont(QFont("Noto Sans", 9.5))
             p.drawText(r, Qt.AlignCenter, f"{self._cam_label} görüntüsü bekleniyor...\n(Gazebo simülasyonu bağlı olduğunda otomatik başlar)")
+
+        # OpenCV OBS-01 Optical Checkpoint lock overlay
+        if self.detect_enabled and self._det_box is not None and draw_rect is not None:
+            bx, by, bw, bh, conf = self._det_box
+            fw, fh = self._frame_size
+            sx = draw_rect.width() / max(1.0, float(fw))
+            sy = draw_rect.height() / max(1.0, float(fh))
+            rx = draw_rect.left() + bx * sx
+            ry = draw_rect.top() + by * sy
+            rw = bw * sx
+            rh = bh * sy
+            p.setBrush(Qt.NoBrush)
+            p.setPen(QPen(QColor("#4ee0a6"), 2.0))
+            p.drawRect(QRectF(rx, ry, rw, rh))
+            lbl = f"OBS-01 ALGILANDI · %{int(round(conf * 100))}"
+            p.fillRect(QRectF(rx, max(draw_rect.top(), ry - 16), 146, 15), QColor(14, 34, 26, 220))
+            p.setPen(QColor("#b8ffdf"))
+            p.setFont(QFont("DejaVu Sans Mono", 6.9, QFont.Bold))
+            p.drawText(QRectF(rx + 4, max(draw_rect.top(), ry - 16), 140, 15), Qt.AlignVCenter | Qt.AlignLeft, lbl)
 
         # Subtle aviation crosshair overlay
         cx, cy = self.width() / 2.0, self.height() / 2.0
@@ -898,6 +1015,8 @@ class BonesDesktopWindow(QMainWindow):
         self.sig_image.connect(self._update_camera_frame)
         self._last_hist_key = ""
         self._last_chart_ts = 0.0
+        self._last_log_ts = 0.0
+        self._telem_log: deque[dict] = deque(maxlen=1800)
 
         self._teleop_timer = QTimer(self)
         self._teleop_timer.setInterval(100)
@@ -1210,6 +1329,14 @@ class BonesDesktopWindow(QMainWindow):
         self.spin_dwell.setValue(4.0)
         self.spin_dwell.setSingleStep(0.5)
         params.addWidget(self.spin_dwell)
+        params.addSpacing(6)
+        params.addWidget(QLabel("Tur:"))
+        self.spin_loops = QSpinBox()
+        self.spin_loops.setRange(0, 20)
+        self.spin_loops.setValue(1)
+        self.spin_loops.setSpecialValueText("∞")
+        self.spin_loops.setToolTip("0 = Durdurulana veya düşük bataryaya kadar sürekli tur")
+        params.addWidget(self.spin_loops)
         al.addLayout(params)
 
         opts = QHBoxLayout()
@@ -1287,6 +1414,14 @@ class BonesDesktopWindow(QMainWindow):
         self.cmb_cam.setFocusPolicy(Qt.NoFocus)
         self.cmb_cam.currentIndexChanged.connect(self._on_cam_changed)
         top.addWidget(self.cmb_cam, 1)
+        self.chk_detect = QCheckBox("OBS-01 Algılama")
+        self.chk_detect.setChecked(True)
+        self.chk_detect.toggled.connect(lambda c: setattr(self.cam_hud, "detect_enabled", c))
+        top.addWidget(self.chk_detect)
+        btn_snap = QPushButton("Fotoğraf Kaydet")
+        btn_snap.setFocusPolicy(Qt.NoFocus)
+        btn_snap.clicked.connect(self._save_snapshot)
+        top.addWidget(btn_snap)
         lay.addLayout(top)
 
         self.cam_hud = CameraHudWidget()
@@ -1331,6 +1466,13 @@ class BonesDesktopWindow(QMainWindow):
     def _update_camera_frame(self, qimg: QImage) -> None:
         self.cam_hud.set_frame(qimg)
 
+    def _save_snapshot(self) -> None:
+        fp = self.cam_hud.save_snapshot()
+        if fp is not None:
+            self._append_alert({"ts": time.time(), "level": "BİLGİ", "message": f"Görüntü kaydedildi: {fp}"})
+        else:
+            self._append_alert({"ts": time.time(), "level": "UYARI", "message": "Henüz kaydedilecek kamera karesi yok"})
+
     # ---------------- Sekme 4: Canlı Telemetri Grafikleri & Görev Geçmişi
     def _build_charts_tab(self) -> QWidget:
         w = QWidget()
@@ -1365,17 +1507,48 @@ class BonesDesktopWindow(QMainWindow):
         for col in range(1, 6):
             self.tbl_history.horizontalHeader().setSectionResizeMode(col, QHeaderView.ResizeToContents)
         hl.addWidget(self.tbl_history, 1)
+        exp_row = QHBoxLayout()
+        btn_csv = QPushButton("CSV Dışa Aktar")
+        btn_csv.setFixedSize(125, 24)
+        btn_csv.setStyleSheet("padding: 2px 6px;")
+        btn_csv.clicked.connect(lambda: self._export_telemetry("csv"))
+        btn_json = QPushButton("JSON Dışa Aktar")
+        btn_json.setFixedSize(125, 24)
+        btn_json.setStyleSheet("padding: 2px 6px;")
+        btn_json.clicked.connect(lambda: self._export_telemetry("json"))
         btn_clr_ch = QPushButton("Grafikleri Sıfırla")
         btn_clr_ch.setFixedSize(130, 24)
         btn_clr_ch.setStyleSheet("padding: 2px 6px;")
         btn_clr_ch.clicked.connect(self._clear_charts)
-        hl.addWidget(btn_clr_ch, 0, Qt.AlignRight)
+        exp_row.addWidget(btn_csv)
+        exp_row.addWidget(btn_json)
+        exp_row.addStretch(1)
+        exp_row.addWidget(btn_clr_ch)
+        hl.addLayout(exp_row)
         lay.addWidget(gb_h, 4)
         return w
 
     def _clear_charts(self) -> None:
         for ch in (self.ch_alt, self.ch_spd, self.ch_bat, self.ch_rpm):
             ch.clear()
+        self._telem_log.clear()
+
+    def _export_telemetry(self, fmt: str) -> None:
+        if not self._telem_log:
+            self._append_alert({"ts": time.time(), "level": "UYARI", "message": "Dışa aktarılacak telemetri kaydı yok"})
+            return
+        EXPORT_DIR.mkdir(parents=True, exist_ok=True)
+        stamp = time.strftime("%Y%m%d_%H%M%S")
+        fp = EXPORT_DIR / f"bones_telemetry_{stamp}.{fmt}"
+        rows = list(self._telem_log)
+        if fmt == "json":
+            fp.write_text(json.dumps(rows, indent=2, ensure_ascii=False), encoding="utf-8")
+        else:
+            with fp.open("w", newline="", encoding="utf-8") as f:
+                writer = csv.DictWriter(f, fieldnames=list(rows[0].keys()))
+                writer.writeheader()
+                writer.writerows(rows)
+        self._append_alert({"ts": time.time(), "level": "BİLGİ", "message": f"Telemetri dışa aktarıldı ({len(rows)} satır): {fp}"})
 
     # ---------------- Sekme 4: Sistem Kayıtları
     def _build_logs_tab(self) -> QWidget:
@@ -1501,6 +1674,7 @@ class BonesDesktopWindow(QMainWindow):
             "dwell_sec": self.spin_dwell.value(),
             "auto_mark": self.chk_auto_mark.isChecked(),
             "auto_rth": self.chk_auto_rth.isChecked(),
+            "loops": self.spin_loops.value(),
         })
 
     # ---------------- Manuel Buton ve Klavye Teleop
@@ -1656,10 +1830,13 @@ class BonesDesktopWindow(QMainWindow):
         self.lbl_baro.setText(f"BARO: {sens.get('baro_hpa', 910.2):.1f} hPa · {sens.get('alt_msl', 900.0):.1f} m")
         self.lbl_mag.setText(f"PUSULA: {sens.get('mag_hdg', att.get('yaw_deg', 0)):05.1f}° · RÜZGAR: {wnd.get('speed', 0):.1f}")
         obs_d = float(sens.get("obstacle_dist", 99.0))
+        lidar_on = bool(sens.get("lidar_active", False))
+        lidar_d = float(sens.get("lidar_min_dist", obs_d))
         obs_name = str(sens.get("obstacle_name", "-"))
         avoid_on = bool(sens.get("avoidance_active", False))
         obs_tag = "KAÇINMA AKTİF!" if avoid_on else ("DİKKAT" if obs_d < 6.0 else "GÜVENLİ")
-        self.lbl_obs.setText(f"ENGEL: {obs_d:.1f} m · {obs_name} [{obs_tag}]")
+        src_tag = f"LİDAR {lidar_d:.1f}m" if lidar_on else f"{obs_d:.1f}m"
+        self.lbl_obs.setText(f"ENGEL: {src_tag} · {obs_name} [{obs_tag}]")
         obs_border = "#c94c48" if avoid_on else ("#b88b32" if obs_d < 6.0 else "#30353c")
         self.lbl_obs.setStyleSheet(
             f"font-family: 'DejaVu Sans Mono', monospace; font-size: 10.5px; "
@@ -1677,6 +1854,22 @@ class BonesDesktopWindow(QMainWindow):
             self.ch_bat.push(float(bat_info.get("pct", 100.0)))
             avg_rpm = sum(float(r) for r in rpms[:4]) / max(1, len(rpms[:4]))
             self.ch_rpm.push(avg_rpm)
+            if (now_m - self._last_log_ts) >= 0.5:
+                self._last_log_ts = now_m
+                self._telem_log.append({
+                    "ts": round(float(t.get("ts", time.time())), 2),
+                    "mode": mode_tr,
+                    "x": pos.get("x", 0.0),
+                    "y": pos.get("y", 0.0),
+                    "alt_agl": pos.get("alt_agl", 0.0),
+                    "speed": vel.get("ground_speed", 0.0),
+                    "yaw_deg": att.get("yaw_deg", 0.0),
+                    "bat_pct": bat_info.get("pct", 100.0),
+                    "bat_v": bat_info.get("voltage", 25.2),
+                    "avg_rpm": round(avg_rpm, 0),
+                    "obs_dist": obs_d,
+                    "avoid": avoid_on,
+                })
 
         # Sync mission history table when new record arrives
         hist = msn.get("history", []) or []

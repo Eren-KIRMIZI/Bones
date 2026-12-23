@@ -354,6 +354,28 @@ def build_sdf(model_dir: Path) -> Path:
         <update_rate>10</update_rate>
         <topic>/bones/navsat</topic>
       </sensor>
+      <sensor name="lidar_360" type="gpu_lidar">
+        <pose>0.0 0.0 0.24 0 0 0</pose>
+        <topic>/bones/scan</topic>
+        <update_rate>4</update_rate>
+        <always_on>1</always_on>
+        <visualize>false</visualize>
+        <lidar>
+          <scan>
+            <horizontal>
+              <samples>72</samples>
+              <resolution>1</resolution>
+              <min_angle>-3.14159</min_angle>
+              <max_angle>3.14159</max_angle>
+            </horizontal>
+          </scan>
+          <range>
+            <min>0.85</min>
+            <max>28.0</max>
+            <resolution>0.05</resolution>
+          </range>
+        </lidar>
+      </sensor>
       <sensor name="front_camera" type="camera">
         <pose>0.380 0.0 0.005 0 0.05 0</pose>
         <camera>

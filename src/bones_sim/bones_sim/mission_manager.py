@@ -12,6 +12,7 @@ from rclpy.node import Node
 from std_msgs.msg import String
 
 from bones_sim import config
+from bones_sim.path_planner import plan_path
 
 
 HISTORY_PATH = Path.home() / ".local" / "share" / "bones" / "mission_history.json"
@@ -43,6 +44,9 @@ class BonesMissionManager(Node):
         self.dwell_sec = 4.0
         self.auto_mark = True
         self.auto_rth = True
+        self.loops_target = 1  # 0 = infinite loop until aborted / low battery
+        self.loop_index = 1
+        self.user_waypoints: list[dict] = []
         self.marked_points: list[dict] = []
         self.history: list[dict] = self._load_history()
 
@@ -99,7 +103,7 @@ class BonesMissionManager(Node):
             if not wps:
                 self._emit_alert("UYARI", "Görev başlatılamadı — rota noktası seçilmedi")
                 return
-            self.waypoints = [
+            self.user_waypoints = [
                 {
                     "id": str(w.get("id", f"WP-{i+1:02d}")),
                     "x": max(-config.GEOFENCE_XY, min(config.GEOFENCE_XY, float(w["x"]))),
@@ -109,11 +113,29 @@ class BonesMissionManager(Node):
                 }
                 for i, w in enumerate(wps)
             ]
+            # Expand route using global A* path planner around Citadel obstacles
+            planned: list[dict] = []
+            cur_xy = (self.pos[0], self.pos[1])
+            detour_n = 0
+            for uw in self.user_waypoints:
+                seg = plan_path(cur_xy, (uw["x"], uw["y"]), uw["z"])
+                for px, py in seg[:-1]:
+                    detour_n += 1
+                    planned.append({
+                        "id": f"A*-{detour_n:02d}",
+                        "x": px, "y": py, "z": uw["z"],
+                        "mark": False, "is_detour": True,
+                    })
+                planned.append(dict(uw))
+                cur_xy = (uw["x"], uw["y"])
+            self.waypoints = planned
             self.mission_id = f"GRV-{int(time.time()) % 100000:05d}"
             self.mission_name = str(data.get("name", f"Devriye {self.mission_id}"))
             self.dwell_sec = max(1.5, min(15.0, float(data.get("dwell_sec", 4.0))))
             self.auto_mark = bool(data.get("auto_mark", True))
             self.auto_rth = bool(data.get("auto_rth", True))
+            self.loops_target = max(0, min(20, int(data.get("loops", 1))))
+            self.loop_index = 1
             self.wp_index = 0
             self.marked_points = []
             self.started_at = time.time()
@@ -121,7 +143,8 @@ class BonesMissionManager(Node):
             self.status = "CLIMBING"
             self._send_fc({"action": "ARM"})
             self._send_fc({"action": "TAKEOFF", "alt": max(3.5, self.waypoints[0]["z"])})
-            self._emit_alert("BİLGİ", f"{self.mission_id} görevi başladı ({len(self.waypoints)} nokta)")
+            loop_txt = "sonsuz tur" if self.loops_target == 0 else f"{self.loops_target} tur"
+            self._emit_alert("BİLGİ", f"{self.mission_id} başladı ({len(self.user_waypoints)} hedef, {detour_n} A* dönüş, {loop_txt})")
 
         elif action == "PAUSE":
             if self.status in ("CLIMBING", "TRANSIT", "OBSERVING", "MARKING", "RETURNING"):
@@ -190,7 +213,11 @@ class BonesMissionManager(Node):
             wp = self.waypoints[self.wp_index]
             dist = math.hypot(wp["x"] - self.pos[0], wp["y"] - self.pos[1])
             dz = abs((config.PAD_TOP_Z + wp["z"]) - self.pos[2])
-            if dist < 0.85 and dz < 0.75:
+            if wp.get("is_detour"):
+                # Fly smoothly through A* corner detour without hovering
+                if dist < 1.35:
+                    self._advance_waypoint(now)
+            elif dist < 0.85 and dz < 0.75:
                 self.status = "OBSERVING"
                 self.phase_started = now
                 self._emit_alert("BİLGİ", f"{wp['id']} noktasına ulaşıldı — gözlem yapılıyor")
@@ -225,11 +252,20 @@ class BonesMissionManager(Node):
             self.phase_started = now
             self._send_fc({"action": "GOTO", "x": wp["x"], "y": wp["y"], "z": wp["z"], "mode": "MISSION"})
             self._emit_alert("BİLGİ", f"Sonraki nokta: {wp['id']} ({wp['x']:.1f}, {wp['y']:.1f})")
+        elif self.loops_target == 0 or self.loop_index < self.loops_target:
+            self.loop_index += 1
+            self.wp_index = 0
+            wp = self.waypoints[0]
+            self.status = "TRANSIT"
+            self.phase_started = now
+            self._send_fc({"action": "GOTO", "x": wp["x"], "y": wp["y"], "z": wp["z"], "mode": "MISSION"})
+            lbl = "∞" if self.loops_target == 0 else str(self.loops_target)
+            self._emit_alert("BİLGİ", f"Tur {self.loop_index}/{lbl} başlatıldı")
         elif self.auto_rth:
             self.status = "RETURNING"
             self.phase_started = now
             self._send_fc({"action": "RTH"})
-            self._emit_alert("BİLGİ", "Tüm noktalar tamamlandı — PAD-01'e dönülüyor")
+            self._emit_alert("BİLGİ", "Tüm turlar tamamlandı — PAD-01'e dönülüyor")
         else:
             self._finish("COMPLETED")
             self._send_fc({"action": "PAUSE"})
@@ -242,6 +278,8 @@ class BonesMissionManager(Node):
             "name": self.mission_name,
             "wp_index": self.wp_index,
             "waypoints": self.waypoints,
+            "loop_index": self.loop_index,
+            "loops_target": self.loops_target,
             "marked_points": self.marked_points,
             "history": self.history[-12:][::-1],
         }

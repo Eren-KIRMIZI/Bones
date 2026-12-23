@@ -53,6 +53,16 @@ BASE_MAP_FEATURES = {
     ],
 }
 
+# Shared obstacle footprints for A* planning & local avoidance (world ENU, metres)
+OBSTACLES: list[dict] = [
+    {"name": "KALE ANA BİNA", "x0": -36.0, "y0": -12.0, "x1": -16.0, "y1": 12.0, "max_h": 15.0},
+    {"name": "KUZEY PAVYON", "x0": 2.0, "y0": 15.5, "x1": 18.0, "y1": 25.5, "max_h": 9.5},
+    {"name": "DOĞU PAVYON", "x0": 19.75, "y0": 7.75, "x1": 29.25, "y1": 19.25, "max_h": 9.5},
+    {"name": "DİKİLİTAŞ", "x0": -18.0, "y0": 15.5, "x1": -13.2, "y1": 20.3, "max_h": 13.0},
+    {"name": "OBS-01 PANOSU", "x0": 17.8, "y0": 0.3, "x1": 19.4, "y1": 4.7, "max_h": 5.2},
+    {"name": "KUZEY SUR", "x0": -40.0, "y0": 28.6, "x1": 40.0, "y1": 34.0, "max_h": 14.0},
+]
+
 # Safe flight envelope
 DEFAULT_TAKEOFF_ALT = 3.5
 MAX_ALT = 24.0
@@ -60,3 +70,4 @@ MAX_XY_SPEED = 4.5
 MAX_Z_SPEED = 2.0
 MAX_YAW_RATE = 1.1
 GEOFENCE_XY = 36.0
+LOW_BATTERY_RTH_PCT = 20.0

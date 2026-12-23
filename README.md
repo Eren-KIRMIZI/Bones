@@ -6,13 +6,29 @@ A multi-layer robotics simulation project built on **ROS 2 Lyrical**, **Gazebo S
 
 ---
 
+## Screenshots
+
+| Ana Kontrol & A* Rota Planlayıcı | Canlı FPV · OpenCV OBS-01 & 360° Lidar | Canlı Grafikler & Görev Geçmişi |
+| --- | --- | --- |
+| ![Ana Kontrol](docs/gui_main.png) | ![FPV ve Sensörler](docs/gui_fpv_sensors.png) | ![Grafikler ve Geçmiş](docs/gui_charts_history.png) |
+
+---
+
 ## Architecture
+
+```mermaid
+flowchart LR
+  GZ["Gazebo Sim 10 (OGRE 1)\nBones UAV · Lidar · IMU · GPS · Cameras"] <-->|"ros_gz_bridge"| FC["flight_controller\nPID · Obstacle Avoidance · Failsafe"]
+  FC <--> MM["mission_manager\nA* Path Planner · Multi-Lap Loop"]
+  FC <--> GUI["PySide6 Desktop GUI (TR)\nAerial Map · OpenCV OBS-01 · Charts · Export"]
+  MM <--> GUI
+```
 
 | Layer | Directory | Responsibility |
 | --- | --- | --- |
-| **Gazebo Sim 10** | `assets/`, `tools/` | Procedural **Bones** UAV mesh & PBR textures, unified **Bones Sanctuary — Citadel Valley** world (`bones_base.sdf`), collisions, multicopter motor physics, IMU/NavSat/cameras |
-| **ROS 2 Lyrical** | `src/bones_sim/` | `ros_gz_bridge` config, PID + obstacle-avoidance `flight_controller`, autonomous `mission_manager`, native `desktop_gui` |
-| **Desktop GUI** | `src/bones_sim/bones_sim/desktop_gui.py` | Standalone HD Turkish PySide6 control panel with real Gazebo drone portrait, real overhead aerial minimap route drawing, holdable `W/A/S/D` buttons + keyboard teleop, Auto Mode, live FPV/Gimbal camera & sensors, live telemetry graphs, mission history, and logs |
+| **Gazebo Sim 10** | `assets/`, `tools/` | Procedural **Bones** UAV mesh & PBR textures, unified **Bones Sanctuary — Citadel Valley** world (`bones_base.sdf`), collisions, multicopter motor physics, 360° `gpu_lidar`, IMU, NavSat, lazy FPV/Gimbal cameras |
+| **ROS 2 Lyrical** | `src/bones_sim/` | `ros_gz_bridge` config, PID + obstacle-avoidance + low-battery failsafe `flight_controller`, A* `path_planner`, multi-lap `mission_manager`, native `desktop_gui` |
+| **Desktop GUI** | `src/bones_sim/bones_sim/desktop_gui.py` | Standalone HD Turkish PySide6 control panel with real Gazebo drone portrait, real overhead aerial minimap with A* detours & live Lidar hits, holdable `W/A/S/D` buttons + keyboard teleop, Auto Mode + loop, OpenCV `OBS-01` detector, snapshot & CSV/JSON export, live charts, mission history, and logs |
 
 ---
 
@@ -70,8 +86,9 @@ Independent visual-only Gazebo entities paired with GCS camera shake, lens flash
 - **Hava Haritası:** Gerçek Gazebo üstten görünümü üzerinde sol tık ile sarı elmas rota noktaları ekleyin; sağ tık ile son noktayı silin.
 - **Manuel Uçuş:** Basılı tutulabilen **W / A / S / D**, **Q / E**, **+Z / -Z** butonları **veya** klavye (`WASD`/Ok tuşları, `Q`/`E`, `Space`/`Shift`).
 - **Rotalar ve Oto:** Özel rotaları kaydedin/yükleyin (`~/.local/share/bones/routes.json`), modu seçin ve **Otomatik Modu Başlat**'a basın.
-- **Kamera ve Sensörler:** Canlı FPV (burun) / Gimbal kamera görüntüsü, IMU, GPS, barometre, pusula ve en yakın engel mesafesi / kaçınma durumu.
-- **Grafikler ve Geçmiş:** Canlı irtifa, yer hızı, batarya ve ortalama motor RPM grafikleri ile kalıcı görev geçmişi tablosu (`~/.local/share/bones/mission_history.json`).
+- **Kamera ve Sensörler:** Canlı FPV (burun) / Gimbal kamera görüntüsü, **OpenCV `OBS-01` algılama**, fotoğraf kaydı, 360° **Lidar** (`gpu_lidar`), IMU, GPS, barometre, pusula ve en yakın engel mesafesi / kaçınma durumu.
+- **Grafikler ve Geçmiş:** Canlı irtifa, yer hızı, batarya ve ortalama motor RPM grafikleri, **CSV / JSON** dışa aktarma (`~/.local/share/bones/exports/`) ve kalıcı görev geçmişi tablosu (`~/.local/share/bones/mission_history.json`).
+- **Otomatik Test:** `python3 scripts/test_integration.py --live` ile A* rota planlama, 360° Lidar, FPV kamera ve canlı uçuş/irtifa tutma doğrulaması.
 
 ---
 
