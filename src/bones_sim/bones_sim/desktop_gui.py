@@ -26,6 +26,7 @@ from PySide6.QtGui import (
     QBrush,
     QColor,
     QFont,
+    QImage,
     QKeyEvent,
     QLinearGradient,
     QPainter,
@@ -38,6 +39,7 @@ from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
     QCheckBox,
+    QComboBox,
     QDoubleSpinBox,
     QFrame,
     QGridLayout,
@@ -62,7 +64,9 @@ import rclpy
 from geometry_msgs.msg import Twist
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
+from rclpy.qos import qos_profile_sensor_data
 from rclpy.signals import SignalHandlerOptions
+from sensor_msgs.msg import Image as RosImage
 from std_msgs.msg import String
 
 from bones_sim import config
@@ -633,11 +637,15 @@ class AerialMiniMapWidget(QWidget):
 class RosBridgeWorker(Node):
     """Masaüstü arayüzü için arka plan ROS 2 iletişim düğümü."""
 
-    def __init__(self, on_telem, on_alert, on_vfx) -> None:
+    def __init__(self, on_telem, on_alert, on_vfx, on_image=None) -> None:
         super().__init__("bones_desktop_gui")
         self._on_telem = on_telem
         self._on_alert = on_alert
         self._on_vfx = on_vfx
+        self._on_image = on_image
+        self._cam_sub = None
+        self._cam_topic = ""
+        self._last_img_ts = 0.0
 
         self.cmd_pub = self.create_publisher(String, "/bones/cmd", 20)
         self.manual_pub = self.create_publisher(Twist, "/bones/manual_vel", 20)
@@ -647,6 +655,37 @@ class RosBridgeWorker(Node):
         self.create_subscription(String, "/bones/telemetry", self._cb_telem, 20)
         self.create_subscription(String, "/bones/alerts", self._cb_alert, 20)
         self.create_subscription(String, "/bones/vfx_event", self._cb_vfx, 20)
+
+    def set_camera_topic(self, topic: str | None) -> None:
+        """Lazy camera subscribe: only renders in Gazebo while Kamera tab is open."""
+        target = topic or ""
+        if target == self._cam_topic:
+            return
+        if self._cam_sub is not None:
+            try:
+                self.destroy_subscription(self._cam_sub)
+            except Exception:
+                pass
+            self._cam_sub = None
+        self._cam_topic = target
+        if target and self._on_image is not None:
+            self._cam_sub = self.create_subscription(RosImage, target, self._cb_image, qos_profile_sensor_data)
+
+    def _cb_image(self, msg: RosImage) -> None:
+        now = time.monotonic()
+        if (now - self._last_img_ts) < 0.18:  # ~5.5 fps smooth cap (low CPU on VMware)
+            return
+        self._last_img_ts = now
+        try:
+            if msg.width <= 0 or msg.height <= 0 or not msg.data:
+                return
+            step = int(msg.step) if msg.step else msg.width * 3
+            raw = bytes(msg.data)
+            qimg = QImage(raw, int(msg.width), int(msg.height), step, QImage.Format_RGB888).copy()
+            if self._on_image is not None:
+                self._on_image(qimg)
+        except Exception:
+            pass
 
     def _cb_telem(self, msg: String) -> None:
         try:
@@ -690,10 +729,78 @@ class RosBridgeWorker(Node):
         self.vfx_pub.publish(m)
 
 
+class CameraHudWidget(QWidget):
+    """Canlı FPV / Gimbal kamera görüntüsü + sade havacılık HUD nişangâhı."""
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.setMinimumSize(420, 220)
+        self._pixmap: QPixmap | None = None
+        self._telemetry: dict = {}
+        self._cam_label = "FPV (BURUN)"
+
+    def set_frame(self, qimg: QImage) -> None:
+        self._pixmap = QPixmap.fromImage(qimg)
+        self.update()
+
+    def set_camera_label(self, label: str) -> None:
+        self._cam_label = label
+        self._pixmap = None
+        self.update()
+
+    def set_telemetry(self, t: dict) -> None:
+        self._telemetry = t
+        self.update()
+
+    def paintEvent(self, event) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setRenderHint(QPainter.SmoothPixmapTransform)
+        r = QRectF(0.5, 0.5, self.width() - 1.0, self.height() - 1.0)
+        p.fillRect(r, QColor("#121417"))
+
+        if self._pixmap is not None and not self._pixmap.isNull():
+            scaled = self._pixmap.scaled(self.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation)
+            ox = (self.width() - scaled.width()) / 2.0
+            oy = (self.height() - scaled.height()) / 2.0
+            p.drawPixmap(int(ox), int(oy), scaled)
+        else:
+            p.setPen(QColor("#8c949e"))
+            p.setFont(QFont("Noto Sans", 9.5))
+            p.drawText(r, Qt.AlignCenter, f"{self._cam_label} görüntüsü bekleniyor...\n(Gazebo simülasyonu bağlı olduğunda otomatik başlar)")
+
+        # Subtle aviation crosshair overlay
+        cx, cy = self.width() / 2.0, self.height() / 2.0
+        p.setPen(QPen(QColor(235, 240, 246, 140), 1.1))
+        p.drawLine(QPointF(cx - 16, cy), QPointF(cx - 5, cy))
+        p.drawLine(QPointF(cx + 5, cy), QPointF(cx + 16, cy))
+        p.drawLine(QPointF(cx, cy - 12), QPointF(cx, cy - 4))
+        p.drawLine(QPointF(cx, cy + 4), QPointF(cx, cy + 12))
+
+        # Minimal top/bottom HUD strip
+        pos = self._telemetry.get("position", {})
+        vel = self._telemetry.get("velocity", {})
+        att = self._telemetry.get("attitude", {})
+        hud_top = f"{self._cam_label}  ·  BAŞ {int(round(att.get('yaw_deg', 0))):03d}°"
+        hud_bot = f"İRT {pos.get('alt_agl', 0):.1f} m  |  HIZ {vel.get('ground_speed', 0):.1f} m/sn"
+        p.setFont(QFont("DejaVu Sans Mono", 8.0, QFont.Bold))
+        p.fillRect(QRectF(6, 6, 200, 18), QColor(12, 14, 16, 185))
+        p.setPen(QColor("#e8edf2"))
+        p.drawText(QRectF(12, 6, 190, 18), Qt.AlignVCenter | Qt.AlignLeft, hud_top)
+        p.fillRect(QRectF(6, self.height() - 24, 210, 18), QColor(12, 14, 16, 185))
+        p.drawText(QRectF(12, self.height() - 24, 200, 18), Qt.AlignVCenter | Qt.AlignLeft, hud_bot)
+
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(QColor("#3f454d"), 1.0))
+        p.drawRect(r)
+        p.end()
+
+
 class BonesDesktopWindow(QMainWindow):
     sig_telem = Signal(dict)
     sig_alert = Signal(dict)
     sig_vfx = Signal(dict)
+    sig_image = Signal(QImage)
 
     def __init__(self, ros_node: RosBridgeWorker) -> None:
         super().__init__()
@@ -715,6 +822,7 @@ class BonesDesktopWindow(QMainWindow):
         self.sig_telem.connect(self._update_telemetry)
         self.sig_alert.connect(self._append_alert)
         self.sig_vfx.connect(self._update_vfx)
+        self.sig_image.connect(self._update_camera_frame)
 
         self._teleop_timer = QTimer(self)
         self._teleop_timer.setInterval(100)
@@ -798,7 +906,7 @@ class BonesDesktopWindow(QMainWindow):
         btn_logs.setFixedSize(70, 24)
         btn_logs.setStyleSheet("padding: 2px 6px;")
         btn_logs.setFocusPolicy(Qt.NoFocus)
-        btn_logs.clicked.connect(lambda: self.tabs.setCurrentIndex(3))
+        btn_logs.clicked.connect(lambda: self.tabs.setCurrentIndex(4))
         sub_row.addWidget(self.lbl_timer, 1)
         sub_row.addWidget(btn_logs)
         left.addLayout(sub_row)
@@ -829,8 +937,10 @@ class BonesDesktopWindow(QMainWindow):
         self.tabs = QTabWidget()
         self.tabs.addTab(self._build_main_tab(), "Ana Kontrol")
         self.tabs.addTab(self._build_routes_tab(), "Rotalar ve Oto")
+        self.tabs.addTab(self._build_sensors_tab(), "Kamera ve Sensörler")
         self.tabs.addTab(self._build_vfx_tab(), "Görsel Efekt")
         self.tabs.addTab(self._build_logs_tab(), "Kayıtlar")
+        self.tabs.currentChanged.connect(self._on_tab_changed)
         body.addWidget(self.tabs, 1)
 
         # İnce ayırıcı + alt bilgi çubuğu
@@ -918,6 +1028,10 @@ class BonesDesktopWindow(QMainWindow):
         spd_row.addWidget(self.sld_speed, 1)
         spd_row.addWidget(self.lbl_speed)
         wl.addLayout(spd_row)
+
+        hint_fly = QLabel("İpucu: Önce ARM → KALKIŞ (veya Space / +Z YÜKSEL), ardından bu pencere aktifken W/A/S/D kullanın.")
+        hint_fly.setStyleSheet("color: #8f98a3; font-size: 9.8px;")
+        wl.addWidget(hint_fly)
         lay.addWidget(gb_wasd)
 
         gb_tel = QGroupBox("Anlık Telemetri")
@@ -1081,7 +1195,68 @@ class BonesDesktopWindow(QMainWindow):
         self._refresh_routes_table()
         return w
 
-    # ---------------- Sekme 3: Bağımsız Görsel Efektler
+    # ---------------- Sekme 3: Canlı Kamera (FPV / Gimbal) ve Sensörler
+    def _build_sensors_tab(self) -> QWidget:
+        w = QWidget()
+        lay = QVBoxLayout(w)
+        lay.setContentsMargins(10, 10, 10, 10)
+        lay.setSpacing(8)
+
+        top = QHBoxLayout()
+        top.addWidget(QLabel("Kamera Kaynağı:"))
+        self.cmb_cam = QComboBox()
+        self.cmb_cam.addItem("FPV (Burun Kamerası)", "/bones/front_camera/image")
+        self.cmb_cam.addItem("Gimbal (Alt Gözlem)", "/bones/gimbal_camera/image")
+        self.cmb_cam.addItem("Genel Bakış (Kale)", "/bones/cam_overview/image")
+        self.cmb_cam.addItem("PAD-01 Yakın Plan", "/bones/cam_pad_closeup/image")
+        self.cmb_cam.setFocusPolicy(Qt.NoFocus)
+        self.cmb_cam.currentIndexChanged.connect(self._on_cam_changed)
+        top.addWidget(self.cmb_cam, 1)
+        lay.addLayout(top)
+
+        self.cam_hud = CameraHudWidget()
+        lay.addWidget(self.cam_hud, 1)
+
+        gb_sens = QGroupBox("Anlık Sensör Verileri (Gazebo IMU · GPS · Barometre · Mesafe)")
+        sg = QGridLayout(gb_sens)
+        sg.setHorizontalSpacing(10)
+        sg.setVerticalSpacing(5)
+        self.lbl_imu_acc = QLabel("İVMEÖLÇER (m/sn²): 0.00 | 0.00 | 9.81")
+        self.lbl_imu_gyro = QLabel("JİROSKOP (rad/sn): 0.000 | 0.000 | 0.000")
+        self.lbl_gps_coord = QLabel("GPS KONUM: 39.933400, 32.859700")
+        self.lbl_baro = QLabel("BAROMETRE: 910.2 hPa · 900.0 m MSL")
+        self.lbl_mag = QLabel("PUSULA: 000.0° · RÜZGAR: 0.0 m/sn")
+        self.lbl_obs = QLabel("ENGEL MESAFE: >15.0 m (GÜVENLİ)")
+        for idx, lbl in enumerate([
+            self.lbl_imu_acc, self.lbl_imu_gyro,
+            self.lbl_gps_coord, self.lbl_baro,
+            self.lbl_mag, self.lbl_obs,
+        ]):
+            lbl.setStyleSheet(
+                "font-family: 'DejaVu Sans Mono', monospace; font-size: 10.5px; "
+                "color: #dce1e8; background-color: #191c1f; border: 1px solid #30353c; "
+                "border-radius: 2px; padding: 4px 7px;"
+            )
+            sg.addWidget(lbl, idx // 2, idx % 2)
+        lay.addWidget(gb_sens)
+        return w
+
+    def _on_tab_changed(self, index: int) -> None:
+        if index == 2:  # Kamera ve Sensörler (lazy subscribe)
+            topic = self.cmb_cam.currentData()
+            self.ros.set_camera_topic(topic)
+        else:
+            self.ros.set_camera_topic(None)
+
+    def _on_cam_changed(self) -> None:
+        self.cam_hud.set_camera_label(self.cmb_cam.currentText())
+        if self.tabs.currentIndex() == 2:
+            self.ros.set_camera_topic(self.cmb_cam.currentData())
+
+    def _update_camera_frame(self, qimg: QImage) -> None:
+        self.cam_hud.set_frame(qimg)
+
+    # ---------------- Sekme 4: Bağımsız Görsel Efektler
     def _build_vfx_tab(self) -> QWidget:
         w = QWidget()
         lay = QVBoxLayout(w)
@@ -1379,6 +1554,8 @@ class BonesDesktopWindow(QMainWindow):
         vel = t.get("velocity", {})
         att = t.get("attitude", {})
         wnd = t.get("wind", {})
+        imu = t.get("imu", {}) or {}
+        sens = t.get("sensors", {}) or {}
         rpms = t.get("motors_rpm", [0, 0, 0, 0])
 
         self.lbl_pos.setText(f"KONUM: {pos.get('x', 0):.2f}, {pos.get('y', 0):.2f} m")
@@ -1390,6 +1567,17 @@ class BonesDesktopWindow(QMainWindow):
         self.lbl_wind.setText(f"RÜZGAR: {wnd.get('speed', 0):.1f} m/sn")
         self.lbl_bat_det.setText(f"GÜÇ: {bat_a:.1f} A · {bat_v:.1f} V")
         self.lbl_motors.setText("MOTOR RPM: " + " | ".join(str(int(r)) for r in rpms[:4]))
+
+        # Live Sensors tab readouts + Camera HUD sync
+        self.lbl_imu_acc.setText(f"İVME (m/sn²): {imu.get('ax', 0):.2f} | {imu.get('ay', 0):.2f} | {imu.get('az', 9.81):.2f}")
+        self.lbl_imu_gyro.setText(f"JİRO (rad/sn): {imu.get('gx', 0):.3f} | {imu.get('gy', 0):.3f} | {imu.get('gz', 0):.3f}")
+        self.lbl_gps_coord.setText(f"GPS: {gps.get('lat', 39.9334):.6f}, {gps.get('lon', 32.8597):.6f}")
+        self.lbl_baro.setText(f"BARO: {sens.get('baro_hpa', 910.2):.1f} hPa · {sens.get('alt_msl', 900.0):.1f} m")
+        self.lbl_mag.setText(f"PUSULA: {sens.get('mag_hdg', att.get('yaw_deg', 0)):05.1f}° · RÜZGAR: {wnd.get('speed', 0):.1f}")
+        obs_d = float(sens.get("obstacle_dist", 99.0))
+        obs_tag = "YAKIN!" if obs_d < 3.0 else ("DİKKAT" if obs_d < 6.0 else "GÜVENLİ")
+        self.lbl_obs.setText(f"ENGEL MESAFE: {obs_d:.1f} m ({obs_tag})")
+        self.cam_hud.set_telemetry(t)
 
         if self.recording:
             px, py = float(pos.get("x", 0.0)), float(pos.get("y", 0.0))
@@ -1428,6 +1616,7 @@ def main(args=None) -> None:
         on_telem=lambda d: win_holder[0].sig_telem.emit(d) if win_holder else None,
         on_alert=lambda d: win_holder[0].sig_alert.emit(d) if win_holder else None,
         on_vfx=lambda d: win_holder[0].sig_vfx.emit(d) if win_holder else None,
+        on_image=lambda q: win_holder[0].sig_image.emit(q) if win_holder else None,
     )
     win = BonesDesktopWindow(node)
     win_holder.append(win)

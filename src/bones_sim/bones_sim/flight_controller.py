@@ -82,9 +82,11 @@ class BonesFlightController(Node):
 
         # Targets
         self.target_alt = config.DEFAULT_TAKEOFF_ALT
+        self.manual_hold_z: float | None = None
         self.goto_target: tuple[float, float, float, float | None] | None = None
         self.manual_twist = (0.0, 0.0, 0.0, 0.0)
         self.manual_stamp = 0.0
+        self.imu_gyro = [0.0, 0.0, 0.0]
 
         # Mission snapshot echoed into telemetry
         self.mission_info: dict = {"status": "IDLE", "phase": "STANDBY", "waypoints": []}
@@ -98,10 +100,14 @@ class BonesFlightController(Node):
         self._last_trail_pos = [0.0, 0.0]
         self._last_step = time.monotonic()
 
+        # Ensure motors start cleanly disabled on boot
+        self._set_enable(False)
+        self._publish_zero()
+
         # Control loop (20 Hz) and telemetry broadcast (12 Hz)
         self.create_timer(0.05, self._control_step)
         self.create_timer(0.083, self._publish_telemetry)
-        self._emit_alert("INFO", "Flight controller online — standby on PAD-01")
+        self._emit_alert("BİLGİ", "Uçuş kontrolcü hazır — PAD-01 üzerinde beklemede")
 
     def _emit_alert(self, level: str, message: str) -> None:
         msg = String()
@@ -126,7 +132,9 @@ class BonesFlightController(Node):
 
     def _on_imu(self, msg: Imu) -> None:
         a = msg.linear_acceleration
+        g = msg.angular_velocity
         self.imu_acc = [a.x, a.y, a.z]
+        self.imu_gyro = [g.x, g.y, g.z]
 
     def _on_navsat(self, msg: NavSatFix) -> None:
         self.navsat = {
@@ -157,17 +165,34 @@ class BonesFlightController(Node):
             pass
 
     def _on_manual_vel(self, msg: Twist) -> None:
-        if not self.armed or self.mode in ("EMERGENCY_STOP", "LANDING"):
+        if self.mode in ("EMERGENCY_STOP", "LANDING"):
             return
+        vz = float(msg.linear.z)
+        # Allow Space / +Z to auto-arm & initiate smooth climb directly from ground
+        if not self.armed or self.mode in ("DISARMED", "ARMED"):
+            if vz > 0.2:
+                self.armed = True
+                self._set_enable(True)
+                self.mode = "MANUAL"
+                self.manual_hold_z = max(self.pos[2] + 0.5, config.PAD_TOP_Z + 1.5)
+                self._emit_alert("BİLGİ", "Manuel yükseliş algılandı — motorlar başlatıldı")
+            else:
+                if (time.monotonic() - self.manual_stamp) > 2.5 and any(abs(c) > 0.1 for c in (msg.linear.x, msg.linear.y, msg.angular.z)):
+                    self._emit_alert("UYARI", "Hareket için önce ARM → KALKIŞ yapın (veya Space / +Z ile kalkın)")
+                    self.manual_stamp = time.monotonic()
+                return
         self.manual_twist = (
             _clamp(msg.linear.x, -config.MAX_XY_SPEED, config.MAX_XY_SPEED),
             _clamp(msg.linear.y, -config.MAX_XY_SPEED, config.MAX_XY_SPEED),
-            _clamp(msg.linear.z, -config.MAX_Z_SPEED, config.MAX_Z_SPEED),
+            _clamp(vz, -config.MAX_Z_SPEED, config.MAX_Z_SPEED),
             _clamp(msg.angular.z, -config.MAX_YAW_RATE, config.MAX_YAW_RATE),
         )
         self.manual_stamp = time.monotonic()
         if any(abs(c) > 0.02 for c in self.manual_twist) and self.mode in ("HOVERING", "ARMED", "PAUSED"):
             self.mode = "MANUAL"
+            self.manual_hold_z = self.pos[2]
+        elif self.mode == "MANUAL" and abs(vz) >= 0.02:
+            self.manual_hold_z = self.pos[2]
 
     def _on_cmd(self, msg: String) -> None:
         try:
@@ -178,61 +203,65 @@ class BonesFlightController(Node):
 
         if action == "ARM":
             if self.battery_pct < 5.0:
-                self._emit_alert("ERROR", "Cannot arm — critical battery")
+                self._emit_alert("HATA", "Kritik batarya — ARM yapılamadı")
                 return
             self.armed = True
             self.mode = "ARMED"
             self._set_enable(True)
-            self._emit_alert("INFO", "Motors ARMED — ready for takeoff")
+            self._emit_alert("BİLGİ", "Motorlar HAZIR (ARM) — kalkış bekleniyor")
         elif action == "DISARM":
             alt_agl = self.pos[2] - config.GROUND_REST_Z
             if alt_agl > 0.45 and self.mode != "EMERGENCY_STOP":
-                self._emit_alert("WARN", "Disarm blocked while airborne — command LAND first")
+                self._emit_alert("UYARI", "Havadayken DISARM engellendi — önce İNİŞ yapın")
                 return
             self.armed = False
             self.mode = "DISARMED"
             self.goto_target = None
+            self.manual_hold_z = None
             self._publish_zero()
             self._set_enable(False)
-            self._emit_alert("INFO", "Motors DISARMED")
+            self._emit_alert("BİLGİ", "Motorlar kapatıldı (DISARM)")
         elif action == "TAKEOFF":
             alt = _clamp(float(data.get("alt", config.DEFAULT_TAKEOFF_ALT)), 1.5, config.MAX_ALT)
             self.armed = True
             self._set_enable(True)
             self.target_alt = config.PAD_TOP_Z + alt
+            self.manual_hold_z = self.target_alt
             self.goto_target = None
             self.mode = "TAKING_OFF"
-            self._emit_alert("INFO", f"Takeoff initiated → target {alt:.1f} m AGL")
+            self._emit_alert("BİLGİ", f"Kalkış başlatıldı → hedef {alt:.1f} m AGL")
         elif action == "LAND":
             self.goto_target = None
+            self.manual_hold_z = None
             self.mode = "LANDING"
-            self._emit_alert("INFO", "Controlled landing sequence active")
+            self._emit_alert("BİLGİ", "Kontrollü iniş başlatıldı")
         elif action == "RTH":
             if not self.armed:
                 return
             self.goto_target = (config.HOME_POS[0], config.HOME_POS[1], max(self.pos[2], config.PAD_TOP_Z + 4.0), 0.40)
             self.mode = "RTH"
-            self._emit_alert("INFO", "Return to Home (PAD-01) engaged")
+            self._emit_alert("BİLGİ", "Eve dönüş (PAD-01) aktif")
         elif action == "PAUSE":
             if self.mode in ("MISSION", "RTH", "TAKING_OFF", "MANUAL"):
                 self.mode = "PAUSED"
                 self._publish_zero()
-                self._emit_alert("WARN", "Flight paused — holding position")
+                self._emit_alert("UYARI", "Uçuş duraklatıldı — askıda bekleniyor")
         elif action == "RESUME":
             if self.mode == "PAUSED":
                 self.mode = "MISSION" if self.goto_target is not None else "HOVERING"
-                self._emit_alert("INFO", "Flight resumed")
+                self._emit_alert("BİLGİ", "Uçuş devam ediyor")
         elif action == "EMERGENCY_STOP":
             self.armed = False
             self.mode = "EMERGENCY_STOP"
             self.goto_target = None
+            self.manual_hold_z = None
             self._publish_zero()
             self._set_enable(False)
-            self._emit_alert("CRITICAL", "EMERGENCY STOP — propulsion cut")
+            self._emit_alert("KRİTİK", "ACİL DURDURMA — itki kesildi")
         elif action == "RESET_FAULT":
             if self.mode == "EMERGENCY_STOP":
                 self.mode = "DISARMED"
-                self._emit_alert("INFO", "Emergency state cleared — system disarmed")
+                self._emit_alert("BİLGİ", "Acil durum sıfırlandı")
         elif action == "GOTO":
             if not self.armed:
                 self.armed = True
@@ -308,7 +337,8 @@ class BonesFlightController(Node):
             cmd.linear.z = _clamp(err_z * 1.15, -0.5, 1.8)
             if abs(err_z) < 0.18:
                 self.mode = "HOVERING"
-                self._emit_alert("INFO", f"Hover stabilized at {self.pos[2] - config.PAD_TOP_Z:.1f} m AGL")
+                self.manual_hold_z = self.pos[2]
+                self._emit_alert("BİLGİ", f"Askıda dengelendi ({self.pos[2] - config.PAD_TOP_Z:.1f} m AGL)")
 
         elif self.mode == "MANUAL":
             if (now - self.manual_stamp) < 0.55:
@@ -320,10 +350,16 @@ class BonesFlightController(Node):
                     vy = 0.0
                 if self.pos[2] > config.PAD_TOP_Z + config.MAX_ALT and vz > 0:
                     vz = 0.0
+                # Gentle altitude-hold assist when flying horizontally with W/A/S/D
+                if abs(vz) < 0.02 and self.manual_hold_z is not None:
+                    vz = _clamp((self.manual_hold_z - self.pos[2]) * 1.35, -0.8, 0.9)
+                else:
+                    self.manual_hold_z = self.pos[2]
                 cmd.linear.x, cmd.linear.y, cmd.linear.z = vx, vy, vz
                 cmd.angular.z = wz
             else:
                 self.mode = "HOVERING"
+                self.manual_hold_z = self.pos[2]
 
         elif self.mode == "LANDING":
             agl = self.pos[2] - config.GROUND_REST_Z
@@ -332,7 +368,7 @@ class BonesFlightController(Node):
                 self.mode = "DISARMED"
                 self._publish_zero()
                 self._set_enable(False)
-                self._emit_alert("INFO", "Touchdown complete — motors DISARMED")
+                self._emit_alert("BİLGİ", "İniş tamamlandı — motorlar kapatıldı")
                 return
             descent = -0.9 if agl > 1.2 else -0.42
             cmd.linear.z = descent
@@ -355,22 +391,47 @@ class BonesFlightController(Node):
             if self.mode == "RTH" and dist_xy < 0.55 and abs(dz) < 0.45:
                 self.goto_target = None
                 self.mode = "LANDING"
-                self._emit_alert("INFO", "Arrived above PAD-01 — initiating landing")
+                self._emit_alert("BİLGİ", "PAD-01 üzerine ulaşıldı — iniş başlatılıyor")
 
         else:
-            # HOVERING
+            # HOVERING (keep altitude locked smoothly)
             cmd = Twist()
+            if self.manual_hold_z is not None:
+                cmd.linear.z = _clamp((self.manual_hold_z - self.pos[2]) * 1.1, -0.6, 0.6)
 
         self.cmd_vel_pub.publish(cmd)
+
+    def _nearest_obstacle_dist(self) -> float:
+        """Compute closest horizontal clearance to known Citadel structures / walls."""
+        px, py = self.pos[0], self.pos[1]
+        best = 99.0
+        for bl in config.BASE_MAP_FEATURES.get("buildings", []):
+            x0, y0 = float(bl["x"]), float(bl["y"])
+            x1, y1 = x0 + float(bl["w"]), y0 + float(bl["h"])
+            cx = max(x0, min(px, x1))
+            cy = max(y0, min(py, y1))
+            d = math.hypot(px - cx, py - cy)
+            if d < best:
+                best = d
+        # North wall y ~ 29, outer geofence edge
+        best = min(best, max(0.0, 29.0 - py), max(0.0, config.GEOFENCE_XY - abs(px)))
+        return round(best, 2)
 
     def _publish_telemetry(self) -> None:
         agl = max(0.0, self.pos[2] - config.GROUND_REST_Z)
         horiz_spd = math.hypot(self.vel[0], self.vel[1])
-        # Synthesize believable RPM estimate if joint_states isn't published yet
+        # Synthesize believable RPM estimate only when armed and joint_states hasn't published yet
         rpms = list(self.motor_rpms)
-        if self.armed and max(rpms) < 50.0:
+        if not self.armed:
+            rpms = [0.0, 0.0, 0.0, 0.0]
+        elif max(rpms) < 50.0:
             base = 6900.0 if agl > 0.25 else 2400.0
             rpms = [round(base + (horiz_spd * 210.0) + (i % 2) * 85.0, 0) for i in range(4)]
+
+        # Standard ISA barometric pressure estimate at Ankara elevation (~900 m + AGL)
+        abs_alt = 900.0 + agl
+        baro_hpa = round(1013.25 * ((1.0 - 2.25577e-5 * abs_alt) ** 5.25588), 1)
+        obs_dist = self._nearest_obstacle_dist()
 
         payload = {
             "ts": time.time(),
@@ -396,6 +457,20 @@ class BonesFlightController(Node):
                 "roll_deg": round(math.degrees(self.rpy[0]), 1),
                 "pitch_deg": round(math.degrees(self.rpy[1]), 1),
                 "yaw_deg": round((math.degrees(self.rpy[2]) + 360.0) % 360.0, 1),
+            },
+            "imu": {
+                "ax": round(self.imu_acc[0], 2),
+                "ay": round(self.imu_acc[1], 2),
+                "az": round(self.imu_acc[2], 2),
+                "gx": round(self.imu_gyro[0], 3),
+                "gy": round(self.imu_gyro[1], 3),
+                "gz": round(self.imu_gyro[2], 3),
+            },
+            "sensors": {
+                "baro_hpa": baro_hpa,
+                "alt_msl": round(abs_alt, 1),
+                "obstacle_dist": obs_dist,
+                "mag_hdg": round((math.degrees(self.rpy[2]) + 360.0) % 360.0, 1),
             },
             "battery": {
                 "pct": round(self.battery_pct, 1),
