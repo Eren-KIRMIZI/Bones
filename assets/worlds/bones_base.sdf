@@ -1,0 +1,115 @@
+<?xml version="1.0" ?>
+<sdf version="1.11">
+  <world name="bones_base">
+    <scene>
+      <ambient>0.42 0.46 0.52 1</ambient>
+      <background>0.49 0.53 0.58 1</background>
+      <sky>
+        <time>10.5</time><sunrise>6.0</sunrise><sunset>19.0</sunset>
+        <clouds>
+          <speed>0.35</speed><direction>1.2</direction>
+          <humidity>0.95</humidity><mean_size>0.88</mean_size>
+          <ambient>0.54 0.58 0.63 1</ambient>
+        </clouds>
+      </sky>
+      <fog>
+        <color>0.49 0.53 0.58 1</color>
+        <type>linear</type><start>16</start><end>115</end>
+      </fog>
+      <shadows>true</shadows>
+      <grid>false</grid>
+    </scene>
+
+    <light type="directional" name="overcast_sun">
+      <cast_shadows>true</cast_shadows>
+      <diffuse>0.46 0.50 0.57 1</diffuse>
+      <specular>0.10 0.12 0.15 1</specular>
+      <direction>-0.32 0.42 -0.85</direction>
+    </light>
+    <light type="point" name="pad_light_n">
+      <pose>-7.0 12.0 8.8 0 0 0</pose>
+      <diffuse>0.78 0.85 0.95 1</diffuse><specular>0.2 0.25 0.3 1</specular>
+      <attenuation><range>24</range><constant>1.0</constant><linear>0.15</linear><quadratic>0.02</quadratic></attenuation>
+      <intensity>2.4</intensity><cast_shadows>false</cast_shadows>
+    </light>
+    <light type="point" name="pad_light_s">
+      <pose>18.0 -6.0 8.8 0 0 0</pose>
+      <diffuse>0.78 0.85 0.95 1</diffuse><specular>0.2 0.25 0.3 1</specular>
+      <attenuation><range>24</range><constant>1.0</constant><linear>0.15</linear><quadratic>0.02</quadratic></attenuation>
+      <intensity>2.4</intensity><cast_shadows>false</cast_shadows>
+    </light>
+
+    <plugin filename="gz-sim-sensors-system" name="gz::sim::systems::Sensors">
+      <render_engine>ogre2</render_engine>
+    </plugin>
+
+    <include><uri>model://BaseEnvironment</uri></include>
+    <!-- Stage 1: static hover above PAD-01; dynamics arrive in Stage 2. -->
+    <include><uri>model://Bones</uri><pose>0 0 1.35 0 0 0.40</pose></include>
+
+  <model name="cam_overview">
+    <static>true</static>
+    <pose>14 -16 8.5 0 0 0</pose>
+    <link name="link">
+      <sensor name="camera" type="camera">
+        <pose>0 0 0 0 0.38 2.29</pose>
+        <camera>
+          <horizontal_fov>1.15</horizontal_fov>
+          <image><width>960</width><height>540</height></image>
+          <clip><near>0.05</near><far>260</far></clip>
+        </camera>
+        <always_on>1</always_on>
+        <update_rate>1</update_rate>
+      </sensor>
+    </link>
+  </model>
+  <model name="cam_pad_closeup">
+    <static>true</static>
+    <pose>3.1 -3.2 2.0 0 0 0</pose>
+    <link name="link">
+      <sensor name="camera" type="camera">
+        <pose>0 0 0 0 0.145 2.34</pose>
+        <camera>
+          <horizontal_fov>1.05</horizontal_fov>
+          <image><width>960</width><height>540</height></image>
+          <clip><near>0.05</near><far>260</far></clip>
+        </camera>
+        <always_on>1</always_on>
+        <update_rate>1</update_rate>
+      </sensor>
+    </link>
+  </model>
+  <model name="cam_hangar">
+    <static>true</static>
+    <pose>4 -12 4.5 0 0 0</pose>
+    <link name="link">
+      <sensor name="camera" type="camera">
+        <pose>0 0 0 0 0.015 2.73</pose>
+        <camera>
+          <horizontal_fov>1.1</horizontal_fov>
+          <image><width>960</width><height>540</height></image>
+          <clip><near>0.05</near><far>260</far></clip>
+        </camera>
+        <always_on>1</always_on>
+        <update_rate>1</update_rate>
+      </sensor>
+    </link>
+  </model>
+  <model name="cam_pad2">
+    <static>true</static>
+    <pose>22 -25 5.0 0 0 0</pose>
+    <link name="link">
+      <sensor name="camera" type="camera">
+        <pose>0 0 0 0 0.32 2.2</pose>
+        <camera>
+          <horizontal_fov>1.1</horizontal_fov>
+          <image><width>960</width><height>540</height></image>
+          <clip><near>0.05</near><far>260</far></clip>
+        </camera>
+        <always_on>1</always_on>
+        <update_rate>1</update_rate>
+      </sensor>
+    </link>
+  </model>
+  </world>
+</sdf>

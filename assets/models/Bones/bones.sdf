@@ -1,0 +1,136 @@
+<?xml version="1.0" ?>
+<sdf version="1.11">
+  <model name="Bones">
+    <!-- Stage 1: visual showcase (static hover). Stage 2 enables physics + motors. -->
+    <static>true</static>
+    <link name="base_link">
+      <inertial>
+        <mass>14.5</mass>
+        <inertia>
+          <ixx>0.62</ixx><iyy>0.74</iyy><izz>1.28</izz>
+          <ixy>0</ixy><ixz>0</ixz><iyz>0</iyz>
+        </inertia>
+      </inertial>
+      <visual name="shell">
+        <pose>0 0 0 0 0 0</pose>
+        <geometry><mesh><uri>meshes/bones_shell.dae</uri></mesh></geometry>
+
+        <cast_shadows>true</cast_shadows>
+      </visual>
+      <visual name="carbon_structure">
+        <pose>0 0 0 0 0 0</pose>
+        <geometry><mesh><uri>meshes/bones_carbon.dae</uri></mesh></geometry>
+
+        <cast_shadows>true</cast_shadows>
+      </visual>
+      <visual name="machined_details">
+        <pose>0 0 0 0 0 0</pose>
+        <geometry><mesh><uri>meshes/bones_metal.dae</uri></mesh></geometry>
+
+        <cast_shadows>true</cast_shadows>
+      </visual>
+      <visual name="polymer_parts">
+        <pose>0 0 0 0 0 0</pose>
+        <geometry><mesh><uri>meshes/bones_black.dae</uri></mesh></geometry>
+
+        <cast_shadows>true</cast_shadows>
+      </visual>
+      <visual name="optical_glass">
+        <pose>0 0 0 0 0 0</pose>
+        <geometry><mesh><uri>meshes/bones_glass.dae</uri></mesh></geometry>
+
+        <cast_shadows>false</cast_shadows>
+      </visual>
+      <visual name="bones_stencil">
+        <pose>0 0 0 0 0 0</pose>
+        <geometry><mesh><uri>meshes/bones_decal.dae</uri></mesh></geometry>
+
+        <cast_shadows>false</cast_shadows>
+      </visual>
+      <visual name="led_white">
+        <pose>0 0 0 0 0 0</pose>
+        <geometry><mesh><uri>meshes/bones_led_white.dae</uri></mesh></geometry>
+
+        <cast_shadows>false</cast_shadows>
+      </visual>
+      <visual name="led_red">
+        <pose>0 0 0 0 0 0</pose>
+        <geometry><mesh><uri>meshes/bones_led_red.dae</uri></mesh></geometry>
+
+        <cast_shadows>false</cast_shadows>
+      </visual>
+    </link>
+    <link name="rotor_0_link">
+      <inertial><mass>0.09</mass>
+        <inertia><ixx>0.002</ixx><iyy>0.002</iyy><izz>0.004</izz>
+                 <ixy>0</ixy><ixz>0</ixz><iyz>0</iyz></inertia>
+      </inertial>
+      <visual name="propeller">
+        <pose>0 0 0 0 0 0</pose>
+        <geometry><mesh><uri>meshes/bones_rotor_0.dae</uri></mesh></geometry>
+
+        <cast_shadows>true</cast_shadows>
+      </visual>
+    </link>
+    <link name="rotor_1_link">
+      <inertial><mass>0.09</mass>
+        <inertia><ixx>0.002</ixx><iyy>0.002</iyy><izz>0.004</izz>
+                 <ixy>0</ixy><ixz>0</ixz><iyz>0</iyz></inertia>
+      </inertial>
+      <visual name="propeller">
+        <pose>0 0 0 0 0 0</pose>
+        <geometry><mesh><uri>meshes/bones_rotor_1.dae</uri></mesh></geometry>
+
+        <cast_shadows>true</cast_shadows>
+      </visual>
+    </link>
+    <link name="rotor_2_link">
+      <inertial><mass>0.09</mass>
+        <inertia><ixx>0.002</ixx><iyy>0.002</iyy><izz>0.004</izz>
+                 <ixy>0</ixy><ixz>0</ixz><iyz>0</iyz></inertia>
+      </inertial>
+      <visual name="propeller">
+        <pose>0 0 0 0 0 0</pose>
+        <geometry><mesh><uri>meshes/bones_rotor_2.dae</uri></mesh></geometry>
+
+        <cast_shadows>true</cast_shadows>
+      </visual>
+    </link>
+    <link name="rotor_3_link">
+      <inertial><mass>0.09</mass>
+        <inertia><ixx>0.002</ixx><iyy>0.002</iyy><izz>0.004</izz>
+                 <ixy>0</ixy><ixz>0</ixz><iyz>0</iyz></inertia>
+      </inertial>
+      <visual name="propeller">
+        <pose>0 0 0 0 0 0</pose>
+        <geometry><mesh><uri>meshes/bones_rotor_3.dae</uri></mesh></geometry>
+
+        <cast_shadows>true</cast_shadows>
+      </visual>
+    </link>
+    <joint name="rotor_0_joint" type="revolute">
+      <parent>base_link</parent>
+      <child>rotor_0_link</child>
+      <axis><xyz>0 0 1</xyz><limit><lower>-1e16</lower><upper>1e16</upper></limit></axis>
+      <pose>0.480 0.440 0.105 0 0 0</pose>
+    </joint>
+    <joint name="rotor_1_joint" type="revolute">
+      <parent>base_link</parent>
+      <child>rotor_1_link</child>
+      <axis><xyz>0 0 1</xyz><limit><lower>-1e16</lower><upper>1e16</upper></limit></axis>
+      <pose>0.480 -0.440 0.105 0 0 0</pose>
+    </joint>
+    <joint name="rotor_2_joint" type="revolute">
+      <parent>base_link</parent>
+      <child>rotor_2_link</child>
+      <axis><xyz>0 0 1</xyz><limit><lower>-1e16</lower><upper>1e16</upper></limit></axis>
+      <pose>-0.480 0.440 0.105 0 0 0</pose>
+    </joint>
+    <joint name="rotor_3_joint" type="revolute">
+      <parent>base_link</parent>
+      <child>rotor_3_link</child>
+      <axis><xyz>0 0 1</xyz><limit><lower>-1e16</lower><upper>1e16</upper></limit></axis>
+      <pose>-0.480 -0.440 0.105 0 0 0</pose>
+    </joint>
+  </model>
+</sdf>

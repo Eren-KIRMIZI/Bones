@@ -1,0 +1,29 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.venv/
+venv/
+
+# ROS 2 / colcon
+build/
+install/
+log/
+
+# Runtime / temp
+tmp/
+*.log
+*.bag
+*.db3
+*.mcap
+.DS_Store
+*~
+
+# Node / IDE
+node_modules/
+.vscode/
+.idea/
+
+# Captured media (keep curated docs/images)
+captures/
