@@ -454,6 +454,7 @@ class AerialMiniMapWidget(QWidget):
         self.setMouseTracking(True)
         self.waypoints: list[dict] = []
         self.telemetry: dict = {}
+        self.enemy_alert_active = False
         self.default_alt = 4.2
         self.stay_safe = True
         self.hover_world: tuple[float, float] | None = None
@@ -599,6 +600,19 @@ class AerialMiniMapWidget(QWidget):
             for lx, ly in lidar_pts:
                 lpt = self._to_px(float(lx), float(ly))
                 p.drawEllipse(lpt, 2.3, 2.3)
+
+        # Stylized armored soldier markers on minimap (red squares/diamonds)
+        for sol in config.BASE_MAP_FEATURES.get("soldiers", []):
+            spt = self._to_px(float(sol["x"]), float(sol["y"]))
+            dm = QPolygonF([
+                QPointF(spt.x(), spt.y() - 5.2),
+                QPointF(spt.x() + 5.2, spt.y()),
+                QPointF(spt.x(), spt.y() + 5.2),
+                QPointF(spt.x() - 5.2, spt.y()),
+            ])
+            p.setBrush(QBrush(QColor("#e83838" if self.enemy_alert_active else "#a62b2b")))
+            p.setPen(QPen(QColor("#240909"), 1.2))
+            p.drawPolygon(dm)
 
         # Drawn autonomous route + A* collision-free detour preview
         if self.waypoints:
@@ -971,17 +985,21 @@ class CameraHudWidget(QWidget):
             p.setFont(QFont("Noto Sans", 9.5))
             p.drawText(r, Qt.AlignCenter, f"{self._cam_label} görüntüsü bekleniyor...\n(Gazebo simülasyonu bağlı olduğunda otomatik başlar)")
 
-        # OpenCV multi-landmark overlay (OBS-01, PAD-H, MARK)
+        # OpenCV multi-object overlay (DÜŞMAN in crisp RED box, OBS-01, PAD-H, MARK)
+        enemy_count = 0
         if self.detect_enabled and self._detections and draw_rect is not None:
             fw, fh = self._frame_size
             sx = draw_rect.width() / max(1.0, float(fw))
             sy = draw_rect.height() / max(1.0, float(fh))
             palette = {
+                "DÜŞMAN": (QColor("#ff3535"), QColor(92, 12, 12, 235), QColor("#ffe2e2")),
                 "OBS-01": (QColor("#4ee0a6"), QColor(14, 34, 26, 220), QColor("#b8ffdf")),
                 "PAD-H": (QColor("#e8c456"), QColor(42, 34, 12, 215), QColor("#fff0b5")),
                 "MARK": (QColor("#62b8ea"), QColor(12, 28, 42, 215), QColor("#c8ebff")),
             }
             for det in self._detections:
+                if det.label == "DÜŞMAN":
+                    enemy_count += 1
                 rx = draw_rect.left() + det.x * sx
                 ry = draw_rect.top() + det.y * sy
                 rw = det.w * sx
@@ -991,18 +1009,38 @@ class CameraHudWidget(QWidget):
                 if is_obs_track:
                     col, bg, fg = QColor("#f5b942"), QColor(42, 30, 10, 225), QColor("#ffe6a8")
                 p.setBrush(Qt.NoBrush)
-                p.setPen(QPen(col, 2.2 if is_obs_track else 1.7))
+                pen_w = 2.6 if det.label == "DÜŞMAN" else (2.2 if is_obs_track else 1.7)
+                p.setPen(QPen(col, pen_w))
                 p.drawRect(QRectF(rx, ry, rw, rh))
                 if is_obs_track:
                     p.setPen(QPen(QColor(245, 185, 66, 190), 1.3, Qt.DashLine))
                     p.drawLine(QPointF(self.width() / 2.0, self.height() / 2.0), QPointF(rx + rw / 2.0, ry + rh / 2.0))
-                tag = "TAKİP" if is_obs_track else "TESPİT"
-                lbl = f"{det.label} {tag} · %{int(round(det.conf * 100))}"
-                bw_lbl = max(112, len(lbl) * 6 + 10)
-                p.fillRect(QRectF(rx, max(draw_rect.top(), ry - 15), bw_lbl, 14), bg)
+                if det.label == "DÜŞMAN":
+                    lbl = f"DÜŞMAN ALGILANDI · %{int(round(det.conf * 100))}"
+                else:
+                    tag = "TAKİP" if is_obs_track else "TESPİT"
+                    lbl = f"{det.label} {tag} · %{int(round(det.conf * 100))}"
+                bw_lbl = max(116, len(lbl) * 6 + 12)
+                lbl_y = max(draw_rect.top(), ry - 16)
+                lbl_rect = QRectF(rx, lbl_y, bw_lbl, 15)
+                if enemy_count > 0:
+                    badge_rect = QRectF(self.width() - 210, 4, 206, 26)
+                    if lbl_rect.intersects(badge_rect):
+                        lbl_y = min(draw_rect.bottom() - 15, ry + rh + 2)
+                        lbl_rect = QRectF(rx, lbl_y, bw_lbl, 15)
+                p.fillRect(lbl_rect, bg)
                 p.setPen(fg)
                 p.setFont(QFont("DejaVu Sans Mono", 6.8, QFont.Bold))
-                p.drawText(QRectF(rx + 4, max(draw_rect.top(), ry - 15), bw_lbl - 6, 14), Qt.AlignVCenter | Qt.AlignLeft, lbl)
+                p.drawText(QRectF(rx + 4, lbl_y, bw_lbl - 6, 15), Qt.AlignVCenter | Qt.AlignLeft, lbl)
+
+        if enemy_count > 0:
+            alert_txt = f"⚠ DÜŞMAN ALGILANDI ({enemy_count})"
+            p.setBrush(QBrush(QColor(150, 20, 20, 232)))
+            p.setPen(QPen(QColor("#ff6b6b"), 1.2))
+            p.drawRoundedRect(QRectF(self.width() - 208, 6, 202, 22), 2.5, 2.5)
+            p.setPen(QColor("#fff0f0"))
+            p.setFont(QFont("Noto Sans", 8.5, QFont.Bold))
+            p.drawText(QRectF(self.width() - 206, 6, 198, 22), Qt.AlignCenter, alert_txt)
 
         # Subtle aviation crosshair overlay
         cx, cy = self.width() / 2.0, self.height() / 2.0
@@ -1464,7 +1502,7 @@ class BonesDesktopWindow(QMainWindow):
         top.addWidget(self.cmb_cam, 1)
         self.chk_detect = QCheckBox("Nesne Algılama")
         self.chk_detect.setChecked(True)
-        self.chk_detect.setToolTip("OpenCV ile OBS-01, PAD-H ve MARK referanslarını tespit eder")
+        self.chk_detect.setToolTip("OpenCV ile DÜŞMAN, OBS-01, PAD-H ve MARK tespiti (kırmızı kutu)")
         self.chk_detect.toggled.connect(lambda c: setattr(self.cam_hud, "detect_enabled", c))
         top.addWidget(self.chk_detect)
         self.btn_track_obs = QPushButton("OBS-01 Takip Et")
@@ -1559,6 +1597,17 @@ class BonesDesktopWindow(QMainWindow):
 
     def _update_camera_frame(self, qimg: QImage) -> None:
         self.cam_hud.set_frame(qimg)
+        enemies = [d for d in self.cam_hud._detections if d.label == "DÜŞMAN"]
+        self.minimap.enemy_alert_active = bool(enemies)
+        if enemies:
+            now = time.monotonic()
+            if (now - getattr(self, "_last_enemy_alert_ts", 0.0)) > 4.0:
+                self._last_enemy_alert_ts = now
+                self._append_alert({
+                    "ts": time.time(),
+                    "level": "UYARI",
+                    "message": f"Düşman algılandı! Kamerada {len(enemies)} asker tespit edildi.",
+                })
         # Optional gimbal auto-framing on detected landmark (OBS-01 > PAD-H > MARK)
         if getattr(self, "chk_gimbal_auto", None) and self.chk_gimbal_auto.isChecked() and self.cam_hud._detections:
             det = self.cam_hud._detections[0]

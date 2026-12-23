@@ -51,6 +51,12 @@ BASE_MAP_FEATURES = {
         {"id": "MARK-04", "x": -5.5, "y": -13.0, "r": 1.6},
         {"id": "OBS-01", "x": 18.5, "y": 2.5, "r": 2.0},
     ],
+    "soldiers": [
+        {"id": "D-01", "x": 6.2, "y": 3.2},
+        {"id": "D-02", "x": -6.2, "y": 6.5},
+        {"id": "D-03", "x": 10.5, "y": -3.5},
+        {"id": "D-04", "x": -4.8, "y": -8.5},
+    ],
 }
 
 # Shared obstacle footprints for A* planning & local avoidance (world ENU, metres)

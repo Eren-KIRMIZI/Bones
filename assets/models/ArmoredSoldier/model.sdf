@@ -1,0 +1,100 @@
+<?xml version="1.0" ?>
+<sdf version="1.11">
+  <model name="ArmoredSoldier">
+    <static>true</static>
+    <link name="body_link">
+      <collision name="body_collision">
+        <pose>0 0 0.94 0 0 0</pose>
+        <geometry><cylinder><radius>0.36</radius><length>1.88</length></cylinder></geometry>
+      </collision>
+      <visual name="bdu">
+        <geometry><mesh><uri>meshes/soldier_bdu.dae</uri></mesh></geometry>
+        <material>
+          <ambient>0.52 0.48 0.38 1</ambient>
+          <diffuse>0.86 0.82 0.72 1</diffuse>
+          <specular>0.10 0.09 0.08 1</specular>
+          <pbr><metal>
+            <albedo_map>../../textures/multicam_albedo.png</albedo_map>
+            <roughness>0.92</roughness>
+            <metalness>0.04</metalness>
+          </metal></pbr>
+        </material>
+        <cast_shadows>true</cast_shadows>
+      </visual>
+      <visual name="helmet">
+        <geometry><mesh><uri>meshes/soldier_helmet.dae</uri></mesh></geometry>
+        <material>
+          <ambient>0.48 0.44 0.34 1</ambient>
+          <diffuse>0.80 0.76 0.66 1</diffuse>
+          <specular>0.22 0.20 0.16 1</specular>
+          <pbr><metal>
+            <albedo_map>../../textures/multicam_albedo.png</albedo_map>
+            <roughness>0.72</roughness>
+            <metalness>0.04</metalness>
+          </metal></pbr>
+        </material>
+        <cast_shadows>true</cast_shadows>
+      </visual>
+      <visual name="vest">
+        <geometry><mesh><uri>meshes/soldier_vest.dae</uri></mesh></geometry>
+        <material>
+          <ambient>0.34 0.28 0.19 1</ambient>
+          <diffuse>0.52 0.43 0.30 1</diffuse>
+          <specular>0.14 0.12 0.09 1</specular>
+          <emissive>0 0 0 1</emissive>
+        </material>
+        <cast_shadows>true</cast_shadows>
+      </visual>
+      <visual name="molle">
+        <geometry><mesh><uri>meshes/soldier_molle.dae</uri></mesh></geometry>
+        <material>
+          <ambient>0.20 0.17 0.12 1</ambient>
+          <diffuse>0.31 0.26 0.18 1</diffuse>
+          <specular>0.10 0.09 0.07 1</specular>
+          <emissive>0 0 0 1</emissive>
+        </material>
+        <cast_shadows>true</cast_shadows>
+      </visual>
+      <visual name="gear">
+        <geometry><mesh><uri>meshes/soldier_gear.dae</uri></mesh></geometry>
+        <material>
+          <ambient>0.08 0.08 0.09 1</ambient>
+          <diffuse>0.14 0.14 0.16 1</diffuse>
+          <specular>0.42 0.42 0.46 1</specular>
+          <emissive>0 0 0 1</emissive>
+        </material>
+        <cast_shadows>true</cast_shadows>
+      </visual>
+      <visual name="boots">
+        <geometry><mesh><uri>meshes/soldier_boots.dae</uri></mesh></geometry>
+        <material>
+          <ambient>0.34 0.26 0.17 1</ambient>
+          <diffuse>0.52 0.40 0.27 1</diffuse>
+          <specular>0.18 0.15 0.12 1</specular>
+          <emissive>0 0 0 1</emissive>
+        </material>
+        <cast_shadows>true</cast_shadows>
+      </visual>
+      <visual name="skin">
+        <geometry><mesh><uri>meshes/soldier_skin.dae</uri></mesh></geometry>
+        <material>
+          <ambient>0.56 0.39 0.28 1</ambient>
+          <diffuse>0.84 0.62 0.46 1</diffuse>
+          <specular>0.20 0.15 0.12 1</specular>
+          <emissive>0 0 0 1</emissive>
+        </material>
+        <cast_shadows>true</cast_shadows>
+      </visual>
+      <visual name="patch">
+        <geometry><mesh><uri>meshes/soldier_patch.dae</uri></mesh></geometry>
+        <material>
+          <ambient>0.62 0.10 0.09 1</ambient>
+          <diffuse>0.90 0.17 0.14 1</diffuse>
+          <specular>0.26 0.12 0.10 1</specular>
+          <emissive>0.20 0.04 0.03 1</emissive>
+        </material>
+        <cast_shadows>true</cast_shadows>
+      </visual>
+    </link>
+  </model>
+</sdf>

@@ -61,3 +61,26 @@ def test_vision_detects_obs_pad_and_mark() -> None:
     assert "PAD-H" in labels, f"Missing PAD-H in {dets}"
     assert "MARK" in labels, f"Missing MARK in {dets}"
     assert all(0.0 < d.conf <= 1.0 for d in dets)
+
+
+def test_vision_detects_soldier_red_box() -> None:
+    frame = np.full((270, 480, 3), (120, 102, 76), dtype=np.uint8)
+    # Synthetic modern MultiCam tactical soldier (olive/tan BDU, black tactical gear, crimson shoulder IFF)
+    cv2.rectangle(frame, (214, 48), (266, 78), (94, 98, 62), -1)      # helmet
+    cv2.rectangle(frame, (224, 62), (256, 74), (24, 24, 28), -1)      # sunglasses / headset
+    cv2.rectangle(frame, (206, 86), (274, 152), (102, 106, 66), -1)   # MultiCam torso
+    cv2.rectangle(frame, (218, 92), (262, 146), (128, 106, 72), -1)   # coyote MOLLE vest
+    cv2.rectangle(frame, (206, 94), (218, 106), (218, 32, 30), -1)    # shoulder IFF patch
+    cv2.rectangle(frame, (224, 134), (256, 150), (26, 26, 30), -1)    # gloves / belt gear
+    cv2.rectangle(frame, (214, 152), (266, 232), (88, 92, 58), -1)    # MultiCam cargo pants
+    cv2.rectangle(frame, (216, 188), (234, 206), (22, 22, 26), -1)    # knee pad L
+    cv2.rectangle(frame, (246, 188), (264, 206), (22, 22, 26), -1)    # knee pad R
+    cv2.rectangle(frame, (214, 228), (236, 242), (20, 20, 24), -1)    # boot sole L
+    cv2.rectangle(frame, (244, 228), (266, 242), (20, 20, 24), -1)    # boot sole R
+    # Distractor tall red banner (should NOT trigger false positive)
+    cv2.rectangle(frame, (40, 20), (64, 150), (195, 28, 26), -1)
+
+    dets = detect_landmarks(frame)
+    soldiers = [d for d in dets if d.label == "DÜŞMAN"]
+    assert len(soldiers) == 1, f"Expected exactly 1 tactical soldier detection, got {dets}"
+    assert soldiers[0].x >= 170, f"Banner false positive! {soldiers}"

@@ -12,9 +12,9 @@
 
 ## Ekran Görüntüleri
 
-| Ana Kontrol ve A* Rota Planlayıcı | Canlı FPV · OpenCV OBS-01 ve 360° Lidar | Canlı Grafikler ve Görev Geçmişi |
-| --- | --- | --- |
-| ![Ana Kontrol](docs/gui_main.png) | ![FPV ve Sensörler](docs/gui_fpv_sensors.png) | ![Grafikler ve Geçmiş](docs/gui_charts_history.png) |
+| Ana Kontrol ve A* Rota Planlayıcı | Canlı FPV · OpenCV OBS-01 ve 360° Lidar | Taktik Hedef Algılama (`DÜŞMAN`) | Canlı Grafikler ve Görev Geçmişi |
+| --- | --- | --- | --- |
+| ![Ana Kontrol](docs/gui_main.png) | ![FPV ve Sensörler](docs/gui_fpv_sensors.png) | ![Taktik Hedef Algılama](docs/gui_enemy_detection.png) | ![Grafikler ve Geçmiş](docs/gui_charts_history.png) |
 
 ---
 
@@ -38,11 +38,11 @@ flowchart LR
 
 ## Özellikler
 
-- **Gerçekçi 3D Dünya (`bones_base.sdf`):** Düz kale avlusu (`PAD-01`, `PAD-02`, `MARK-01..04`, `OBS-01` panosu), 360° vadi dağları, güney nehri, taş köprü ve çam ağaçları.
+- **Gerçekçi 3D Dünya (`bones_base.sdf`):** Düz kale avlusu (`PAD-01`, `PAD-02`, `MARK-01..04`, `OBS-01` panosu), 4 adet silahsız MultiCam taktik devriye figürü (`ArmoredSoldier` / `soldier_01..04`), 360° vadi dağları, güney nehri, taş köprü ve çam ağaçları.
 - **Uçuş ve Kontrol:** `ARM / DISARM`, `KALKIŞ`, `İNİŞ`, `EVE DÖN`, `ACİL DUR`, `+Z/Space` ile otomatik kalkış, PID irtifa tutma, **dinamik rüzgar telafisi** ve **%20 düşük bataryada otomatik EVE DÖN**.
 - **Akıllı Navigasyon:** **A\*** global rota planlama + **360° Lidar** destekli anlık engel kaçınma (haritada tanımsız/hareketli engeller dahil).
 - **Hava Haritası ve Otomatik Mod:** Sol tık ile nokta ekleme, **sürükleyip taşıma**, sağ tık ile silme; çoklu tur (`0 = ∞`) ve kalıcı rota kaydı (`~/.local/share/bones/routes.json`).
-- **Kamera ve Sensörler:** Canlı FPV / hareketli Gimbal (`-30°..+60°` eğim + **`Oto-Kadraj`**) görüntüsü, modüler **OpenCV çoklu nesne algılama** (`OBS-01`, `PAD-H`, `MARK` — [vision.py](src/bones_sim/bones_sim/vision.py)), tek tuşla **`OBS-01 Takip Et` (Visual Servoing)**, fotoğraf kaydı (`~/.local/share/bones/snapshots/`), 360° Lidar, IMU, GPS, barometre ve pusula.
+- **Kamera ve Sensörler:** Canlı FPV / hareketli Gimbal (`-30°..+60°` eğim + **`Oto-Kadraj`**) görüntüsü, modüler **OpenCV çoklu nesne algılama** (`OBS-01`, `PAD-H`, `MARK`, silahsız taktik hedef için kırmızı kutu + **`DÜŞMAN ALGILANDI`** uyarısı ve minimap işaretçileri — [vision.py](src/bones_sim/bones_sim/vision.py)), tek tuşla **`OBS-01 Takip Et` (Visual Servoing)**, fotoğraf kaydı (`~/.local/share/bones/snapshots/`), 360° Lidar, IMU, GPS, barometre ve pusula.
 - **Grafikler, Rapor ve Uyarılar:** Canlı irtifa, yer hızı, batarya ve ortalama motor RPM grafikleri, kalıcı görev geçmişi, **CSV / JSON** dışa aktarma, **gelişmiş HTML görev raporu** (SVG irtifa ve rüzgar profilleri, harita uçuş izi, 4 motor RPM dengesi ve son kamera kareleriyle `~/.local/share/bones/reports/`) ve isteğe bağlı sesli uyarılar.
 
 ---
@@ -71,6 +71,7 @@ python3 scripts/test_integration.py --live
 
 ```bash
 python3 tools/gen_bones.py    # Bones İHA mesh ve SDF (gimbal + Lidar dahil)
+python3 tools/gen_soldier.py  # Silahsız MultiCam taktik figür mesh ve SDF
 python3 tools/gen_base.py     # Kale Vadisi dünyası (WindEffects dahil)
 SDF_PATH=$PWD/assets/models gz sdf --check assets/worlds/bones_base.sdf
 ```

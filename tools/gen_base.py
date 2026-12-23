@@ -660,6 +660,12 @@ def build_world() -> Path:
     <!-- Bones sits dead-center on PAD-01 (disc top 0.102 + skid offset 0.266 = 0.368) -->
     <include><uri>model://Bones</uri><pose>0 0 0.368 0 0 0.45</pose></include>
 
+    <!-- Stylized armored soldiers placed around the courtyard for visual detection -->
+    <include><name>soldier_01</name><uri>model://ArmoredSoldier</uri><pose>6.2 3.2 0.0 0 0 3.55</pose></include>
+    <include><name>soldier_02</name><uri>model://ArmoredSoldier</uri><pose>-6.2 6.5 0.0 0 0 -0.85</pose></include>
+    <include><name>soldier_03</name><uri>model://ArmoredSoldier</uri><pose>10.5 -3.5 0.0 0 0 2.65</pose></include>
+    <include><name>soldier_04</name><uri>model://ArmoredSoldier</uri><pose>-4.8 -8.5 0.0 0 0 1.20</pose></include>
+
 {cams}
   </world>
 </sdf>
