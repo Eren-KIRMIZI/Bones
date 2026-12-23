@@ -1,50 +1,122 @@
 # BONES — Otonom İHA Simülasyonu
 
-**ROS 2 Lyrical**, **Gazebo Sim 10 (Jetty)** ve yerel **HD Türkçe PySide6 Masaüstü Kontrol Paneli** üzerine kurulu otonom gözlem, rota planlama ve sensör simülasyon projesi.
+![Bones İHA](docs/hero_drone.png)
 
-> **Kapsam Notu:** Bones temel olarak otonom gözlem, rota tarama ve sensör doğrulama simülasyonudur; bu sürümde GUI ve uçuş kontrolcüsünde mühimmat, kurşun sıkma ve kamikaze saldırı mekanikleri deneme amaçlı eklendi.
+**ROS 2 Lyrical**, **Gazebo Sim 10 (Jetty)** ve yerel **HD Türkçe PySide6 Masaüstü Kontrol Paneli** üzerine kurulu otonom gözlem, A* rota planlama, bilgisayarlı görü ve sensör simülasyonu.
 
 ---
 
-## Canlı Demo
+## Canlı Uçuş Demosu
+
+Gazebo içinde gerçek fizik, dinamik rüzgar telafisi, canlı FPV kamera ve `OBS-01` görsel takip (visual servoing) uçuşundan kısa bir kayıt:
 
 ![Bones Canlı Uçuş ve Görsel Takip Demosu](docs/bones_demo.gif)
 
-## Ekran Görüntüleri
+---
 
-| Ana Kontrol ve A* Rota Planlayıcı | Canlı FPV · OpenCV OBS-01 ve 360° Lidar | Taktik Hedef Algılama (`DÜŞMAN`) | Canlı Grafikler ve Görev Geçmişi |
-| --- | --- | --- | --- |
-| ![Ana Kontrol](docs/gui_main.png) | ![FPV ve Sensörler](docs/gui_fpv_sensors.png) | ![Taktik Hedef Algılama](docs/gui_enemy_detection.png) | ![Grafikler ve Geçmiş](docs/gui_charts_history.png) |
+## Aşama 1 · Bones İHA Modeli ve Sensör Donanımı
+
+Üstteki görselde görülen **Bones (`BN-01`)** quadcopter modeli `tools/gen_bones.py` ile tamamen prosedürel olarak üretilmiştir ve Gazebo Sim 10 (OGRE 1) üzerinde gerçek kütle, atalet, motor hızlanması ve çarpışma fiziğiyle uçar:
+
+- **Gövde ve İtki:** Dört korumalı motor yuvası, yan soğutma menfezleri, karbon dokulu kollar, iniş kızakları, çift anten ve üst GPS modülü.
+- **Optik Sistemler:** Burun FPV kamerası (`/bones/front_camera/image`) ve `-30°..+60°` eğilebilen hareketli alt gimbal kamerası (`/bones/gimbal_pitch/cmd`).
+- **Sensörler:** 360° `gpu_lidar` (`/bones/scan`), IMU, NavSat GPS, barometre ve pusula.
+- **Fizik:** Yerçekimi, motor RPM tepkisi, batarya tüketimi (22 Ah model), `WindEffects` dinamik rüzgar (sabit esinti + ani sağanak) ve `%20` bataryada otomatik **EVE DÖN** koruması.
 
 ---
 
-## Mimari
+## Aşama 2 · Birleşik 3D Dünya — Kale Vadisi
+
+`tools/gen_base.py` ile üretilen **Kale Vadisi** (`assets/worlds/bones_base.sdf`), düz kale avlusunu 360° vadi dağları, güney nehri, taş köprü ve çam ağaçlarıyla tek bir sahnede birleştirir:
+
+![Kale Vadisi 3D Genel Görünüm](docs/stage_world_overview.png)
+
+- Kalkış/iniş platformları (`PAD-01`, `PAD-02`), görev işaretleme diskleri (`MARK-01..04`) ve optik gözlem panosu (`OBS-01`).
+- Gerçekçi gündüz ışıklandırması, avlu fenerleri, kule/duvar çarpışma kutuları ve `WindEffects` rüzgar alanı.
+- Masaüstü paneldeki hava haritası ve **A\*** rota planlayıcı, bu dünyanın doğrudan üstten alınan yüksek çözünürlüklü render'ını (`assets/ui/citadel_map.png`) kullanır:
+
+![Kale Vadisi Üstten Hava Haritası](assets/ui/citadel_map.png)
+
+---
+
+## Aşama 3 · MultiCam Taktik Devriye Figürleri
+
+Avlu çevresine yerleştirilen **4 adet silahsız taktik gözlem hedefi** (`soldier_01..04`), `tools/gen_soldier.py` ile prosedürel olarak üretilmiş `<static>true</static>` modellerdir (`8` mesh, `5812` üçgen):
+
+![MultiCam Taktik Devriye Figürü Yakın Çekim](docs/stage_tactical_soldier.png)
+
+- `1024×1024` prosedürel **MultiCam kamuflaj** kumaş dokusu (gövde ve FAST kask).
+- **Coyote hücum yeleği**, kabartmalı **3B MOLLE şeritleri**, 3 ön cep, üst admin paneli, omuz askıları, bel kemeri ve yan cepler.
+- Taktik gözlük, kulaklık ve boom mikrofon, NVG kask yuvası, telsiz anteni, siyah eldiven, bilek GPS'i, dizlikler ve askeri botlar.
+- Göğüs ve omuzda düşük profilli kırmızı IFF tanımlama şeritleri (gözlem ve OpenCV doğrulama için).
+
+---
+
+## Aşama 4 · Masaüstü Kontrol Paneli ve A* Rota Planlama
+
+Tüm uçuş, görev ve harita kontrolleri tamamen Türkçe, yerel **PySide6** masaüstü uygulamasında toplanmıştır (`src/bones_sim/bones_sim/desktop_gui.py`):
+
+![Ana Kontrol Paneli ve A* Rota Planlayıcı](docs/gui_main.png)
+
+- **Uçuş Komutları:** `ARM`, `DISARM`, `KALKIŞ`, `İNİŞ`, `EVE DÖN (PAD-01)`, `DURAKLAT`, `DEVAM ET`, `ACİL DUR`.
+- **Manuel Kontrol:** Klavye veya ekranda basılı tutulabilen `W/A/S/D`, `Q/E` (yaw), `Space/Shift` (`+Z/-Z`) butonları; `+Z/Space` ile doğrudan kalkış ve otomatik irtifa tutma.
+- **Etkileşimli Hava Haritası:** Sol tık ile rota noktası ekleme, **sürükle-bırak** ile düzenleme, sağ tık ile silme; **A\*** algoritması duvar ve binalardan otomatik dolaşan rota çizer (`path_planner.py`).
+- **Otomatik Mod ve Kalıcı Rotalar:** **Rotalar ve Oto** sekmesiyle çoklu tur (`0 = ∞`), rota kaydı (`~/.local/share/bones/routes.json`) ve canlı 360° Lidar engel katmanı.
+
+---
+
+## Aşama 5 · Canlı FPV, Hareketli Gimbal, OpenCV ve 360° Lidar
+
+**Kamera ve Sensörler** sekmesi canlı Gazebo görüntü akışını (`lazy` abonelikle düşük VM yüküyle), gimbal kontrolünü ve tüm sensör telemetrisini bir arada sunar:
+
+![Canlı FPV Kamera, OBS-01 Algılama ve Sensörler](docs/gui_fpv_sensors.png)
+
+- **Kamera Kaynakları:** `FPV (Burun Kamerası)`, `Alt Gimbal`, `Genel Görünüm`, `PAD-01 Yakın`.
+- **Hareketli Gimbal:** `-30°..+60°` eğim kaydırıcısı ve tek tıkla **`Oto-Kadraj`** kilitleme.
+- **OpenCV Çoklu Nesne Algılama (`vision.py`):** `OBS-01`, `PAD-H` ve `MARK` işaretçilerini canlı kare üzerinde kutular, güven yüzdesini yazar.
+- **Görsel Takip (`OBS-01 Takip Et`):** IBVS tabanlı otomatik hizalama ve ~3.5 m gözlem mesafesinde bekleme.
+- **Anlık Sensör Paneli:** IMU ivme/jiro, GPS koordinatı, barometre basıncı ve yüksekliği, pusula, rüzgar hızı ve **360° Lidar** en yakın engel mesafesi (doğrudan kaçınma vektörüne bağlıdır).
+
+---
+
+## Aşama 6 · Hedef Algılama (`DÜŞMAN`) ve Minimap İşaretçileri
+
+Kamera görüş alanına taktik devriye figürleri girdiğinde OpenCV algılayıcı her figürü kırmızı çerçeve içine alır, sağ üstte uyarı rozeti gösterir ve Türkçe uyarı kaydı üretir:
+
+![Taktik Hedef Algılama ve Kırmızı Kutu Uyarısı](docs/gui_enemy_detection.png)
+
+- Kırmızı kutu (`#ff3535`) ve **`DÜŞMAN ALGILANDI · %XX`** etiketi.
+- Üst sağ köşede **`⚠ DÜŞMAN ALGILANDI (N)`** uyarı rozeti (diğer algılama etiketleriyle çakışmayacak şekilde otomatik yerleşim).
+- Minimap üzerinde 4 figürün konumu kırmızı elmas (`D-01..D-04`) olarak görünür.
+
+---
+
+## Aşama 7 · Canlı Telemetri Grafikleri, Görev Geçmişi ve Raporlama
+
+**Grafikler ve Geçmiş** sekmesi uçuş sırasındaki performans verilerini anlık çizdirir ve görev sonu dışa aktarım araçlarını içerir:
+
+![Canlı Telemetri Grafikleri ve Görev Geçmişi](docs/gui_charts_history.png)
+
+- **Canlı Grafikler:** İrtifa (AGL), Yer Hızı, Batarya (%) ve Ortalama Motor RPM.
+- **Görev Geçmişi:** Görev adı, durum, süre, rota noktası/işaret sayısı ve zaman damgası.
+- **Dışa Aktarım ve Rapor:** Tek tuşla **CSV / JSON** çıktısı (`~/.local/share/bones/`), ayrıca SVG irtifa ve rüzgar profilleri, harita uçuş izi, 4 motor RPM dengesi ve son kamera karelerini içeren **HTML görev raporu** (`~/.local/share/bones/reports/`).
+- **Uyarılar:** Kritik batarya, yakın engel ve hedef algılamalarında isteğe bağlı sesli uyarı (`Ses` kutusu).
+
+---
+
+## Sistem Mimarisi
 
 ```mermaid
 flowchart LR
-  GZ["Gazebo Sim 10 (OGRE 1)\nBones İHA · 360° Lidar · Rüzgar · IMU · GPS · Hareketli Gimbal"] <-->|"ros_gz_bridge"| FC["flight_controller\nPID · Lidar+Bina Kaçınma · Rüzgar Telafisi · Failsafe"]
+  GZ["Gazebo Sim 10 (OGRE 1)\nBones İHA · Kale Vadisi · 360° Lidar\nWindEffects · IMU · GPS · Hareketli Gimbal"] <-->|"ros_gz_bridge"| FC["flight_controller\nPID · Lidar+Bina Kaçınma\nRüzgar Telafisi · Batarya Failsafe"]
   FC <--> MM["mission_manager\nA* Rota Planlayıcı · Çoklu Tur"]
-  FC <--> GUI["PySide6 Masaüstü Paneli (TR)\nHava Haritası · OpenCV OBS-01 · Gimbal · Grafikler · Rapor"]
+  FC <--> GUI["PySide6 Masaüstü Paneli (TR)\nHava Haritası · OpenCV · Gimbal\nGrafikler · HTML/CSV/JSON Rapor"]
   MM <--> GUI
 ```
 
-| Katman | Dizin | Sorumluluk |
-| --- | --- | --- |
-| **Gazebo Sim 10** | `assets/`, `tools/` | Prosedürel **Bones** İHA modeli ve PBR dokuları, birleşik **Kale Vadisi** dünyası (`bones_base.sdf`), çarpışmalar, motor fiziği, `WindEffects` dinamik rüzgar, 360° `gpu_lidar`, hareketli gimbal (`gimbal_pitch_joint`), IMU, NavSat ve `lazy` kameralar |
-| **ROS 2 Lyrical** | `src/bones_sim/` | `ros_gz_bridge` yapılandırması, PID + Lidar/bina engel kaçınma + düşük batarya failsafe `flight_controller` (mühimmat + kamikaze durumu), A* `path_planner`, çoklu tur `mission_manager`, yerel `desktop_gui` |
-| **Masaüstü Paneli** | `src/bones_sim/bones_sim/desktop_gui.py` | Gerçek Gazebo drone portresi, sürükle-bırak hava haritası, A* rota ve canlı Lidar noktaları, basılı tutulabilen/klavye `W/A/S/D` kontrolü, gimbal eğim kontrolü, OpenCV `OBS-01` algılama ve takip, canlı grafikler, CSV/JSON/HTML rapor ve sesli uyarılar |
-
----
-
-## Özellikler
-
-- **Gerçekçi 3D Dünya (`bones_base.sdf`):** Düz kale avlusu (`PAD-01`, `PAD-02`, `MARK-01..04`, `OBS-01` panosu), 4 adet silahsız MultiCam taktik devriye figürü (`ArmoredSoldier` / `soldier_01..04`), 360° vadi dağları, güney nehri, taş köprü ve çam ağaçları.
-- **Uçuş ve Kontrol:** `ARM / DISARM`, `KALKIŞ`, `İNİŞ`, `EVE DÖN`, `ACİL DUR`, `+Z/Space` ile otomatik kalkış, PID irtifa tutma, **dinamik rüzgar telafisi** ve **%20 düşük bataryada otomatik EVE DÖN**.
-- **Akıllı Navigasyon:** **A\*** global rota planlama + **360° Lidar** destekli anlık engel kaçınma (haritada tanımsız/hareketli engeller dahil).
-- **Hava Haritası ve Otomatik Mod:** Sol tık ile nokta ekleme, **sürükleyip taşıma**, sağ tık ile silme; **Ana Kontrol** sekmesindeki “OTOMATİK MOD” düğmesi çizilen/yoksa varsayılan işaret devriyesini uçurup PAD-01'e döner. Çoklu tur (`0 = ∞`) ve kalıcı rota kaydı (`~/.local/share/bones/routes.json`).
-- **Mühimmat, Kurşun Sıkma ve Kamikaze:** 6'şarjlı şarjlı cephanelik görseli (boş şarjlar gri), `KURŞUN SIKMA` ile seçili hedefe atış (0.8 sn cooldown, `DOLDUR / RELOAD` ile dolum), `KAMIKAZE SALDIRI` ile seçili hedefe otomatik dönüp patlama. Hedef: `OBS-01`, son rota noktası veya haritada **Shift + sol tık**. Atış kamerada kısa iz (tracer) çizer; kamikaze FC'de hedefe varınca patlar ve telemetri/ara yüzeye yansır. Kısayollar: `F` atış, `K` kamikaze.
-- **Kamera ve Sensörler:** Canlı FPV / hareketli Gimbal (`-30°..+60°` eğim + **`Oto-Kadraj`**) görüntüsü, modüler **OpenCV çoklu nesne algılama** (`OBS-01`, `PAD-H`, `MARK`, silahsız taktik hedef için kırmızı kutu + **`DÜŞMAN ALGILANDI`** uyarısı ve minimap işaretçileri — [vision.py](src/bones_sim/bones_sim/vision.py)), tek tuşla **`OBS-01 Takip Et` (Visual Servoing)**, fotoğraf kaydı (`~/.local/share/bones/snapshots/`), 360° Lidar, IMU, GPS, barometre ve pusula.
-- **Grafikler, Rapor ve Uyarılar:** Canlı irtifa, yer hızı, batarya ve ortalama motor RPM grafikleri, kalıcı görev geçmişi, **CSV / JSON** dışa aktarma, **gelişmiş HTML görev raporu** (SVG irtifa ve rüzgar profilleri, harita uçuş izi, 4 motor RPM dengesi ve son kamera kareleriyle `~/.local/share/bones/reports/`) ve isteğe bağlı sesli uyarılar.
+- **Gazebo Sim 10 (`assets/`, `tools/`):** Prosedürel **Bones** İHA, **Kale Vadisi** dünyası (`bones_base.sdf`), **MultiCam** gözlem figürleri (`ArmoredSoldier`), çarpışmalar, motor fiziği, `WindEffects` rüzgar, 360° `gpu_lidar`, hareketli gimbal ve `lazy` kameralar.
+- **ROS 2 Lyrical (`src/bones_sim/`):** `ros_gz_bridge` köprüsü, `flight_controller`, A* `path_planner`, çoklu tur `mission_manager` ve modüler `vision.py`.
+- **Masaüstü Paneli (`desktop_gui.py`):** Gerçek Gazebo drone portresi ve üstten haritayla çalışan yerel HD Türkçe arayüz.
 
 ---
 
@@ -58,13 +130,13 @@ flowchart LR
 ./scripts/start.sh --headless
 ```
 
-### Otomatik Testler
+### Testler
 
 ```bash
-# Birim testler (CI ile aynı: A*, OpenCV çoklu nesne algılama, config, mühimmat/kamikaze)
-pytest -v tests/test_core.py tests/test_munitions.py
+# Birim testler (A*, OpenCV çoklu nesne algılama, config)
+pytest -v tests/test_core.py
 
-# Uçtan uca canlı Gazebo + Lidar + Rüzgar + Çoklu Tur + FPV testi
+# Uçtan uca canlı Gazebo + Lidar + Rüzgar + Çoklu Tur + Düşük Batarya testi
 python3 scripts/test_integration.py --live
 ```
 
@@ -83,18 +155,20 @@ SDF_PATH=$PWD/assets/models gz sdf --check assets/worlds/bones_base.sdf
 
 ```text
 Bones/
-├── .github/workflows/ci.yml    # GitHub Actions sözdizimi ve A* birim testleri
+├── .github/workflows/ci.yml    # GitHub Actions sözdizimi ve pytest kontrolü
 ├── assets/
 │   ├── models/Bones/           # İHA mesh, SDF, motor, Lidar ve hareketli gimbal
+│   ├── models/ArmoredSoldier/  # Silahsız MultiCam taktik devriye figürü
 │   ├── models/BaseEnvironment/ # Kale Vadisi ortam mesh ve çarpışmaları
-│   ├── textures/               # Prosedürel PBR kaplamalar
-│   ├── ui/                     # Gerçek Gazebo portresi ve üstten harita
+│   ├── textures/               # Prosedürel PBR ve kamuflaj kaplamaları
+│   ├── ui/                     # Gerçek Gazebo drone portresi ve üstten harita
 │   └── worlds/bones_base.sdf   # Ana Gazebo Sim 10 dünyası (WindEffects dahil)
 ├── config/                     # Gazebo GUI ve RViz2 profilleri
-├── docs/                       # Ekran görüntüleri ve canlı demo GIF
+├── docs/                       # Modül/aşama ekran görüntüleri ve demo GIF
 ├── scripts/
 │   ├── start.sh                # Tek komut başlatıcı
 │   └── test_integration.py     # A* ve canlı Gazebo entegrasyon testi
 ├── src/bones_sim/              # ROS 2 Lyrical paketi
+├── tests/                      # pytest birim testleri
 └── tools/                      # Prosedürel 3D model ve doku üreticileri
 ```

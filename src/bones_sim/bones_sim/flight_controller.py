@@ -145,6 +145,7 @@ class BonesFlightController(Node):
         self.rpy = list(_quat_to_euler(q.x, q.y, q.z, q.w))
         self.ang_vel = [w.x, w.y, w.z]
         self.sim_connected = True
+        self._disconnected_alerted = False
         self.last_odom_time = time.monotonic()
         if math.hypot(p.x - self._last_trail_pos[0], p.y - self._last_trail_pos[1]) > 0.35:
             self.trail.append([round(p.x, 2), round(p.y, 2), round(max(0.0, p.z - config.PAD_TOP_Z), 2)])
