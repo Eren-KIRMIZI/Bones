@@ -15,40 +15,41 @@ GROUND_REST_Z = PAD_TOP_Z + FOOT_OFFSET_Z  # 0.360 m
 # Named safe points of interest matching tools/gen_base.py
 HOME_POS = (0.0, 0.0)
 PAD_01 = (0.0, 0.0)
-PAD_02 = (14.0, -14.0)
+PAD_02 = (14.5, -9.5)
 
 WAYPOINTS: dict[str, dict] = {
     "PAD-01": {"x": 0.0, "y": 0.0, "z": 3.5, "label": "PAD-01 (Home)", "kind": "pad"},
-    "PAD-02": {"x": 14.0, "y": -14.0, "z": 3.5, "label": "PAD-02 (Secondary)", "kind": "pad"},
-    "MARK-01": {"x": 10.0, "y": 7.0, "z": 4.2, "label": "MARK-01 (NE Sector)", "kind": "mark"},
-    "MARK-02": {"x": -9.0, "y": 10.5, "z": 4.5, "label": "MARK-02 (Tower Approach)", "kind": "mark"},
-    "MARK-03": {"x": 8.0, "y": -4.0, "z": 3.8, "label": "MARK-03 (Central Apron)", "kind": "mark"},
-    "MARK-04": {"x": -10.0, "y": -8.0, "z": 4.2, "label": "MARK-04 (Hangar Entry)", "kind": "mark"},
+    "PAD-02": {"x": 14.5, "y": -9.5, "z": 3.5, "label": "PAD-02 (Riverfront)", "kind": "pad"},
+    "OBS-01": {"x": 15.0, "y": 2.5, "z": 3.2, "label": "OPTICAL CHECKPOINT", "kind": "mark"},
+    "MARK-01": {"x": 9.5, "y": 8.5, "z": 4.2, "label": "MARK-01 (NE Courtyard)", "kind": "mark"},
+    "MARK-02": {"x": -9.0, "y": 11.0, "z": 4.5, "label": "MARK-02 (Obelisk Approach)", "kind": "mark"},
+    "MARK-03": {"x": 7.5, "y": -6.5, "z": 3.8, "label": "MARK-03 (Central Clearing)", "kind": "mark"},
+    "MARK-04": {"x": -5.5, "y": -13.0, "z": 4.2, "label": "MARK-04 (Keep Steps)", "kind": "mark"},
 }
 
 # Static map footprint metadata for GCS 2D tactical canvas (metres)
 BASE_MAP_FEATURES = {
-    "bounds": {"xmin": -46, "xmax": 46, "ymin": -42, "ymax": 42},
-    "apron": {"xmin": -42, "xmax": 42, "ymin": -36, "ymax": 36},
+    "bounds": {"xmin": -44, "xmax": 44, "ymin": -40, "ymax": 40},
+    "apron": {"xmin": -32, "xmax": 31, "ymin": -18, "ymax": 29},
     "roads": [
-        {"x": -70, "y": -32, "w": 140, "h": 6},
-        {"x": 32, "y": -55, "w": 6, "h": 110},
+        {"x": -42, "y": -32, "w": 84, "h": 9},
     ],
     "buildings": [
         {"name": "CITADEL KEEP", "x": -36.0, "y": -12.0, "w": 20.0, "h": 24.0, "yaw": 0.0},
-        {"name": "PAVILION N", "x": 5.0, "y": 16.5, "w": 18.0, "h": 11.0, "yaw": 0.0},
-        {"name": "PAVILION S", "x": -22.0, "y": -29.0, "w": 16.0, "h": 10.0, "yaw": 0.0},
-        {"name": "OBELISK", "x": -17.4, "y": 15.1, "w": 4.8, "h": 4.8, "yaw": 0.0},
+        {"name": "PAVILION N", "x": 2.0, "y": 15.5, "w": 16.0, "h": 10.0, "yaw": 0.0},
+        {"name": "PAVILION E", "x": 19.75, "y": 7.75, "w": 9.5, "h": 11.5, "yaw": 0.0},
+        {"name": "OBELISK", "x": -18.0, "y": 15.5, "w": 4.8, "h": 4.8, "yaw": 0.0},
     ],
     "pads": [
-        {"id": "PAD-01", "x": 0.0, "y": 0.0, "r": 5.25},
-        {"id": "PAD-02", "x": 14.0, "y": -14.0, "r": 5.25},
+        {"id": "PAD-01", "x": 0.0, "y": 0.0, "r": 5.34},
+        {"id": "PAD-02", "x": 14.5, "y": -9.5, "r": 5.34},
     ],
     "marks": [
-        {"id": "MARK-01", "x": 10.0, "y": 7.0, "r": 1.6},
-        {"id": "MARK-02", "x": -9.0, "y": 10.5, "r": 1.6},
-        {"id": "MARK-03", "x": 8.0, "y": -4.0, "r": 1.6},
-        {"id": "MARK-04", "x": -10.0, "y": -8.0, "r": 1.6},
+        {"id": "MARK-01", "x": 9.5, "y": 8.5, "r": 1.6},
+        {"id": "MARK-02", "x": -9.0, "y": 11.0, "r": 1.6},
+        {"id": "MARK-03", "x": 7.5, "y": -6.5, "r": 1.6},
+        {"id": "MARK-04", "x": -5.5, "y": -13.0, "r": 1.6},
+        {"id": "OBS-01", "x": 18.5, "y": 2.5, "r": 2.0},
     ],
 }
 

@@ -3,7 +3,7 @@
   <world name="bones_base">
     <gui fullscreen="0">
       <camera name="user_camera">
-        <pose>2.35 -2.45 1.42 0 0.34 2.34</pose>
+        <pose>16.5 -14.5 7.5 0 0.34 2.40</pose>
       </camera>
     </gui>
 
@@ -23,38 +23,31 @@
     </spherical_coordinates>
 
     <wind>
-      <linear_velocity>0.9 -0.45 0.0</linear_velocity>
+      <linear_velocity>0.0 0.0 0.0</linear_velocity>
     </wind>
 
-    <!-- Cinematic golden-hour overcast sky + dramatic 3-point lighting -->
     <scene>
-      <ambient>0.58 0.50 0.41 1</ambient>
-      <background>0.50 0.42 0.33 1</background>
+      <ambient>0.58 0.56 0.52 1</ambient>
+      <background>0.50 0.54 0.60 1</background>
       <shadows>true</shadows>
       <grid>false</grid>
     </scene>
 
     <light type="directional" name="golden_sun">
       <cast_shadows>true</cast_shadows>
-      <diffuse>0.82 0.74 0.60 1</diffuse>
-      <specular>0.30 0.24 0.16 1</specular>
-      <direction>-0.42 0.34 -0.84</direction>
+      <diffuse>0.88 0.80 0.68 1</diffuse>
+      <specular>0.30 0.26 0.20 1</specular>
+      <direction>-0.40 0.36 -0.84</direction>
     </light>
-    <light type="point" name="cool_sky_rim">
-      <pose>-14.0 -16.0 16.0 0 0 0</pose>
-      <diffuse>0.40 0.50 0.66 1</diffuse><specular>0.18 0.22 0.30 1</specular>
-      <attenuation><range>65</range><constant>0.35</constant><linear>0.02</linear><quadratic>0.002</quadratic></attenuation>
-      <cast_shadows>false</cast_shadows>
-    </light>
-    <light type="point" name="lantern_warm_w">
-      <pose>-8.5 3.5 5.5 0 0 0</pose>
-      <diffuse>0.72 0.50 0.24 1</diffuse><specular>0.20 0.12 0.06 1</specular>
-      <attenuation><range>32</range><constant>0.40</constant><linear>0.04</linear><quadratic>0.005</quadratic></attenuation>
+    <light type="point" name="valley_sky_fill">
+      <pose>0 0 32 0 0 0</pose>
+      <diffuse>0.46 0.54 0.66 1</diffuse><specular>0.12 0.14 0.18 1</specular>
+      <attenuation><range>110</range><constant>0.35</constant><linear>0.015</linear><quadratic>0.001</quadratic></attenuation>
       <cast_shadows>false</cast_shadows>
     </light>
     <light type="point" name="hero_key">
       <pose>2.5 -2.5 2.8 0 0 0</pose>
-      <diffuse>0.74 0.66 0.56 1</diffuse><specular>0.46 0.40 0.30 1</specular>
+      <diffuse>0.78 0.72 0.62 1</diffuse><specular>0.44 0.38 0.30 1</specular>
       <attenuation><range>12</range><constant>0.40</constant><linear>0.08</linear><quadratic>0.018</quadratic></attenuation>
       <cast_shadows>false</cast_shadows>
     </light>
@@ -67,40 +60,22 @@
     </plugin>
     <plugin filename="gz-sim-imu-system" name="gz::sim::systems::Imu"/>
     <plugin filename="gz-sim-navsat-system" name="gz::sim::systems::NavSat"/>
-    <plugin filename="gz-sim-wind-effects-system" name="gz::sim::systems::WindEffects">
-      <force_approximation_scaling_factor>0.28</force_approximation_scaling_factor>
-      <horizontal>
-        <magnitude>
-          <time_for_rise>8</time_for_rise>
-          <sin><amplitude_percent>0.35</amplitude_percent><period>35</period></sin>
-          <noise type="gaussian"><mean>0</mean><stddev>0.25</stddev></noise>
-        </magnitude>
-        <direction>
-          <time_for_rise>12</time_for_rise>
-          <sin><amplitude>0.25</amplitude><period>50</period></sin>
-          <noise type="gaussian"><mean>0</mean><stddev>0.08</stddev></noise>
-        </direction>
-      </horizontal>
-      <vertical>
-        <noise type="gaussian"><mean>0</mean><stddev>0.05</stddev></noise>
-      </vertical>
-    </plugin>
     <plugin filename="gz-sim-particle-emitter-system" name="gz::sim::systems::ParticleEmitter"/>
 
     <include><uri>model://BaseEnvironment</uri></include>
-    <!-- Bones rests cleanly on PAD-01 (disc top 0.096 + skid bottom offset 0.266 = 0.362) -->
-    <include><uri>model://Bones</uri><pose>0 0 0.362 0 0 0.45</pose></include>
+    <!-- Bones sits dead-center on PAD-01 (disc top 0.102 + skid offset 0.266 = 0.368) -->
+    <include><uri>model://Bones</uri><pose>0 0 0.368 0 0 0.45</pose></include>
 
   <model name="cam_overview">
     <static>true</static>
-    <pose>13 -14 7.8 0 0 0</pose>
+    <pose>22 -18 11.5 0 0 0</pose>
     <link name="link">
       <sensor name="camera" type="camera">
-        <pose>0 0 0 0 0.34 2.34</pose>
+        <pose>0 0 0 0 0.36 2.42</pose>
         <camera>
-          <horizontal_fov>1.15</horizontal_fov>
+          <horizontal_fov>1.18</horizontal_fov>
           <image><width>480</width><height>270</height><format>R8G8B8</format></image>
-          <clip><near>0.25</near><far>190</far></clip>
+          <clip><near>0.12</near><far>320</far></clip>
         </camera>
         <always_on>0</always_on>
         <update_rate>4</update_rate>
@@ -110,14 +85,14 @@
   </model>
   <model name="cam_pad_closeup">
     <static>true</static>
-    <pose>2.15 -2.25 1.32 0 0 0</pose>
+    <pose>2.3 -2.4 1.38 0 0 0</pose>
     <link name="link">
       <sensor name="camera" type="camera">
-        <pose>0 0 0 0 0.36 2.35</pose>
+        <pose>0 0 0 0 0.35 2.35</pose>
         <camera>
-          <horizontal_fov>1.0</horizontal_fov>
+          <horizontal_fov>1.02</horizontal_fov>
           <image><width>480</width><height>270</height><format>R8G8B8</format></image>
-          <clip><near>0.25</near><far>190</far></clip>
+          <clip><near>0.12</near><far>320</far></clip>
         </camera>
         <always_on>0</always_on>
         <update_rate>3</update_rate>
@@ -127,14 +102,14 @@
   </model>
   <model name="cam_hangar">
     <static>true</static>
-    <pose>5 -11 4.5 0 0 0</pose>
+    <pose>4 -12 4.8 0 0 0</pose>
     <link name="link">
       <sensor name="camera" type="camera">
-        <pose>0 0 0 0 0.02 2.76</pose>
+        <pose>0 0 0 0 0.05 2.7</pose>
         <camera>
-          <horizontal_fov>1.12</horizontal_fov>
+          <horizontal_fov>1.15</horizontal_fov>
           <image><width>480</width><height>270</height><format>R8G8B8</format></image>
-          <clip><near>0.25</near><far>190</far></clip>
+          <clip><near>0.12</near><far>320</far></clip>
         </camera>
         <always_on>0</always_on>
         <update_rate>1</update_rate>
@@ -144,14 +119,14 @@
   </model>
   <model name="cam_pad2">
     <static>true</static>
-    <pose>22 -24 4.8 0 0 0</pose>
+    <pose>13.0 -17.5 6.8 0 0 0</pose>
     <link name="link">
       <sensor name="camera" type="camera">
-        <pose>0 0 0 0 0.32 2.25</pose>
+        <pose>0 0 0 0 0.34 2.05</pose>
         <camera>
-          <horizontal_fov>1.1</horizontal_fov>
+          <horizontal_fov>1.18</horizontal_fov>
           <image><width>480</width><height>270</height><format>R8G8B8</format></image>
-          <clip><near>0.25</near><far>190</far></clip>
+          <clip><near>0.12</near><far>320</far></clip>
         </camera>
         <always_on>0</always_on>
         <update_rate>1</update_rate>
