@@ -785,6 +785,19 @@ class RosBridgeWorker(Node):
         except Exception:
             pass
 
+    def send_cmd(self, payload: dict) -> None:
+        m = String()
+        m.data = json.dumps(payload)
+        self.cmd_pub.publish(m)
+
+    def send_manual(self, vx: float, vy: float, vz: float, wz: float) -> None:
+        t = Twist()
+        t.linear.x = float(vx)
+        t.linear.y = float(vy)
+        t.linear.z = float(vz)
+        t.angular.z = float(wz)
+        self.manual_pub.publish(t)
+
     def send_mission(self, payload: dict) -> None:
         m = String()
         m.data = json.dumps(payload)
