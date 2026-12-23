@@ -1,0 +1,142 @@
+<?xml version="1.0" ?>
+<sdf version="1.11">
+  <model name="VfxImpactFlare">
+    <static>true</static>
+    <link name="vfx_link">
+      <visual name="flash_core">
+        <pose>0 0 0.32 0 0 0</pose>
+        <geometry><sphere><radius>0.46</radius></sphere></geometry>
+        <transparency>0.18</transparency>
+        <material>
+          <diffuse>1.0 0.94 0.78 1</diffuse>
+          <emissive>1.0 0.88 0.62 1</emissive>
+        </material>
+        <cast_shadows>false</cast_shadows>
+      </visual>
+      <visual name="ground_ring">
+        <pose>0 0 0.04 0 0 0</pose>
+        <geometry><cylinder><radius>1.65</radius><length>0.03</length></cylinder></geometry>
+        <transparency>0.55</transparency>
+        <material>
+          <ambient>0.12 0.11 0.10 1</ambient>
+          <diffuse>0.18 0.14 0.10 1</diffuse>
+          <emissive>0.55 0.25 0.06 1</emissive>
+        </material>
+        <cast_shadows>false</cast_shadows>
+      </visual>
+      <visual name="shock_halo">
+        <pose>0 0 0.12 0 0 0</pose>
+        <geometry><cylinder><radius>2.45</radius><length>0.05</length></cylinder></geometry>
+        <transparency>0.78</transparency>
+        <material>
+          <diffuse>0.95 0.70 0.35 1</diffuse>
+          <emissive>0.95 0.62 0.22 1</emissive>
+        </material>
+        <cast_shadows>false</cast_shadows>
+      </visual>
+      <visual name="ray_0">
+        <pose>0.650 0.000 0.42 0 0.35 0.00</pose>
+        <geometry><box><size>1.45 0.045 0.045</size></box></geometry>
+        <transparency>0.25</transparency>
+        <material>
+          <diffuse>1.0 0.86 0.48 1</diffuse>
+          <emissive>1.0 0.78 0.32 1</emissive>
+        </material>
+        <cast_shadows>false</cast_shadows>
+      </visual>
+      <visual name="ray_1">
+        <pose>0.460 0.460 0.42 0 0.78 0.79</pose>
+        <geometry><box><size>1.45 0.045 0.045</size></box></geometry>
+        <transparency>0.25</transparency>
+        <material>
+          <diffuse>1.0 0.86 0.48 1</diffuse>
+          <emissive>1.0 0.78 0.32 1</emissive>
+        </material>
+        <cast_shadows>false</cast_shadows>
+      </visual>
+      <visual name="ray_2">
+        <pose>0.000 0.650 0.42 0 0.35 1.57</pose>
+        <geometry><box><size>1.45 0.045 0.045</size></box></geometry>
+        <transparency>0.25</transparency>
+        <material>
+          <diffuse>1.0 0.86 0.48 1</diffuse>
+          <emissive>1.0 0.78 0.32 1</emissive>
+        </material>
+        <cast_shadows>false</cast_shadows>
+      </visual>
+      <visual name="ray_3">
+        <pose>-0.460 0.460 0.42 0 0.78 2.36</pose>
+        <geometry><box><size>1.45 0.045 0.045</size></box></geometry>
+        <transparency>0.25</transparency>
+        <material>
+          <diffuse>1.0 0.86 0.48 1</diffuse>
+          <emissive>1.0 0.78 0.32 1</emissive>
+        </material>
+        <cast_shadows>false</cast_shadows>
+      </visual>
+      <visual name="ray_4">
+        <pose>-0.650 0.000 0.42 0 0.35 3.14</pose>
+        <geometry><box><size>1.45 0.045 0.045</size></box></geometry>
+        <transparency>0.25</transparency>
+        <material>
+          <diffuse>1.0 0.86 0.48 1</diffuse>
+          <emissive>1.0 0.78 0.32 1</emissive>
+        </material>
+        <cast_shadows>false</cast_shadows>
+      </visual>
+      <visual name="ray_5">
+        <pose>-0.460 -0.460 0.42 0 0.78 3.93</pose>
+        <geometry><box><size>1.45 0.045 0.045</size></box></geometry>
+        <transparency>0.25</transparency>
+        <material>
+          <diffuse>1.0 0.86 0.48 1</diffuse>
+          <emissive>1.0 0.78 0.32 1</emissive>
+        </material>
+        <cast_shadows>false</cast_shadows>
+      </visual>
+      <visual name="ray_6">
+        <pose>-0.000 -0.650 0.42 0 0.35 4.71</pose>
+        <geometry><box><size>1.45 0.045 0.045</size></box></geometry>
+        <transparency>0.25</transparency>
+        <material>
+          <diffuse>1.0 0.86 0.48 1</diffuse>
+          <emissive>1.0 0.78 0.32 1</emissive>
+        </material>
+        <cast_shadows>false</cast_shadows>
+      </visual>
+      <visual name="ray_7">
+        <pose>0.460 -0.460 0.42 0 0.78 5.50</pose>
+        <geometry><box><size>1.45 0.045 0.045</size></box></geometry>
+        <transparency>0.25</transparency>
+        <material>
+          <diffuse>1.0 0.86 0.48 1</diffuse>
+          <emissive>1.0 0.78 0.32 1</emissive>
+        </material>
+        <cast_shadows>false</cast_shadows>
+      </visual>
+      <light name="flare_light" type="point">
+        <pose>0 0 1.2 0 0 0</pose>
+        <diffuse>1.0 0.74 0.34 1</diffuse>
+        <specular>1.0 0.85 0.55 1</specular>
+        <intensity>14.0</intensity>
+        <attenuation><range>28</range><constant>0.3</constant><linear>0.09</linear><quadratic>0.02</quadratic></attenuation>
+        <cast_shadows>false</cast_shadows>
+      </light>
+      <particle_emitter name="flare_sparks" type="point">
+        <pose>0 0 0.22 0 0 0</pose>
+        <emitting>true</emitting>
+        <particle_size>0.14 0.14 0.14</particle_size>
+        <lifetime>0.9</lifetime>
+        <min_velocity>2.2</min_velocity>
+        <max_velocity>6.2</max_velocity>
+        <rate>120</rate>
+        <color_start>1.0 0.88 0.45 1.0</color_start>
+        <color_end>0.85 0.25 0.05 0.0</color_end>
+        <material>
+          <diffuse>1.0 0.78 0.28 1</diffuse>
+          <emissive>1.0 0.65 0.18 1</emissive>
+        </material>
+      </particle_emitter>
+    </link>
+  </model>
+</sdf>

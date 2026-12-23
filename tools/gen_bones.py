@@ -352,7 +352,7 @@ def visual(name: str, mesh: str, material_xml: str = "", pose: str = "0 0 0 0 0 
       </visual>"""
 
 
-def build_sdf(model_dir: Path, pbr: bool = False) -> Path:
+def build_sdf(model_dir: Path, pbr: bool = False, static: bool = False) -> Path:
     T = "../../textures/"
     mats = {
         "shell": pbr_block(T + "antrasite", 0.68, 0.18),
@@ -396,10 +396,98 @@ def build_sdf(model_dir: Path, pbr: bool = False) -> Path:
         visual("led_red", "bones_led_red", mats["led_r"], cast_shadows=False),
     ])
 
+    # Collision primitives aligned with hull + 4 rubber landing feet (bottom z = -0.265)
+    collisions = """      <collision name="hull_collision">
+        <pose>0.0 0.0 0.015 0 0 0</pose>
+        <geometry><box><size>0.64 0.39 0.16</size></box></geometry>
+      </collision>
+      <collision name="battery_collision">
+        <pose>-0.025 0.0 -0.075 0 0 0</pose>
+        <geometry><box><size>0.30 0.22 0.05</size></box></geometry>
+      </collision>
+      <collision name="foot_fl">
+        <pose>0.270 0.225 -0.256 0 0 0</pose>
+        <geometry><cylinder><radius>0.028</radius><length>0.018</length></cylinder></geometry>
+        <surface><friction><ode><mu>1.2</mu><mu2>1.2</mu2></ode></friction></surface>
+      </collision>
+      <collision name="foot_fr">
+        <pose>0.270 -0.225 -0.256 0 0 0</pose>
+        <geometry><cylinder><radius>0.028</radius><length>0.018</length></cylinder></geometry>
+        <surface><friction><ode><mu>1.2</mu><mu2>1.2</mu2></ode></friction></surface>
+      </collision>
+      <collision name="foot_rl">
+        <pose>-0.270 0.225 -0.256 0 0 0</pose>
+        <geometry><cylinder><radius>0.028</radius><length>0.018</length></cylinder></geometry>
+        <surface><friction><ode><mu>1.2</mu><mu2>1.2</mu2></ode></friction></surface>
+      </collision>
+      <collision name="foot_rr">
+        <pose>-0.270 -0.225 -0.256 0 0 0</pose>
+        <geometry><cylinder><radius>0.028</radius><length>0.018</length></cylinder></geometry>
+        <surface><friction><ode><mu>1.2</mu><mu2>1.2</mu2></ode></friction></surface>
+      </collision>"""
+
+    # Onboard sensors: IMU, GPS/NavSat, front optical camera, underside gimbal camera
+    sensors = """      <sensor name="imu_sensor" type="imu">
+        <always_on>1</always_on>
+        <update_rate>50</update_rate>
+        <visualize>false</visualize>
+        <topic>/bones/imu</topic>
+        <imu>
+          <angular_velocity>
+            <x><noise type="gaussian"><mean>0</mean><stddev>0.0005</stddev></noise></x>
+            <y><noise type="gaussian"><mean>0</mean><stddev>0.0005</stddev></noise></y>
+            <z><noise type="gaussian"><mean>0</mean><stddev>0.0005</stddev></noise></z>
+          </angular_velocity>
+          <linear_acceleration>
+            <x><noise type="gaussian"><mean>0</mean><stddev>0.01</stddev></noise></x>
+            <y><noise type="gaussian"><mean>0</mean><stddev>0.01</stddev></noise></y>
+            <z><noise type="gaussian"><mean>0</mean><stddev>0.01</stddev></noise></z>
+          </linear_acceleration>
+        </imu>
+      </sensor>
+      <sensor name="navsat_sensor" type="navsat">
+        <always_on>1</always_on>
+        <update_rate>10</update_rate>
+        <topic>/bones/navsat</topic>
+      </sensor>
+      <sensor name="front_camera" type="camera">
+        <pose>0.365 0.0 0.005 0 0.05 0</pose>
+        <camera>
+          <horizontal_fov>1.22</horizontal_fov>
+          <image><width>640</width><height>360</height><format>R8G8B8</format></image>
+          <clip><near>0.08</near><far>260</far></clip>
+        </camera>
+        <always_on>1</always_on>
+        <update_rate>10</update_rate>
+        <topic>/bones/front_camera/image</topic>
+      </sensor>
+      <sensor name="gimbal_camera" type="camera">
+        <pose>0.242 0.0 -0.165 0 0.52 0</pose>
+        <camera>
+          <horizontal_fov>1.08</horizontal_fov>
+          <image><width>640</width><height>360</height><format>R8G8B8</format></image>
+          <clip><near>0.08</near><far>260</far></clip>
+        </camera>
+        <always_on>1</always_on>
+        <update_rate>10</update_rate>
+        <topic>/bones/gimbal_camera/image</topic>
+      </sensor>"""
+
+    # Balanced X-quadcopter rotor spin directions:
+    # 0 FL (+,+): ccw (+1) | 1 FR (+,-): cw (-1) | 2 RL (-,+): cw (-1) | 3 RR (-,-): ccw (+1)
+    turning_dirs = ["ccw", "cw", "cw", "ccw"]
+    dir_signs = [1, -1, -1, 1]
+    motor_constant = 7.03e-5
+    moment_constant = 0.018
+    max_rot_vel = 1200.0
+
     rotor_links = []
     joints = []
+    motor_plugins = []
+    rotor_cfg_entries = []
     for i, (mx, my) in enumerate(MOTORS):
         rotor_links.append(f"""    <link name="rotor_{i}_link">
+      <pose>{mx:.3f} {my:.3f} 0.105 0 0 0</pose>
       <inertial><mass>0.09</mass>
         <inertia><ixx>0.002</ixx><iyy>0.002</iyy><izz>0.004</izz>
                  <ixy>0</ixy><ixz>0</ixz><iyz>0</iyz></inertia>
@@ -409,16 +497,76 @@ def build_sdf(model_dir: Path, pbr: bool = False) -> Path:
         joints.append(f"""    <joint name="rotor_{i}_joint" type="revolute">
       <parent>base_link</parent>
       <child>rotor_{i}_link</child>
-      <axis><xyz>0 0 1</xyz><limit><lower>-1e16</lower><upper>1e16</upper></limit></axis>
-      <pose>{mx:.3f} {my:.3f} 0.105 0 0 0</pose>
+      <axis><xyz>0 0 1</xyz><limit><lower>-1e16</lower><upper>1e16</upper></limit>
+        <dynamics><damping>0.001</damping></dynamics>
+      </axis>
     </joint>""")
+        motor_plugins.append(f"""    <plugin filename="gz-sim-multicopter-motor-model-system"
+            name="gz::sim::systems::MulticopterMotorModel">
+      <robotNamespace>bones</robotNamespace>
+      <jointName>rotor_{i}_joint</jointName>
+      <linkName>rotor_{i}_link</linkName>
+      <turningDirection>{turning_dirs[i]}</turningDirection>
+      <timeConstantUp>0.016</timeConstantUp>
+      <timeConstantDown>0.030</timeConstantDown>
+      <maxRotVelocity>{max_rot_vel}</maxRotVelocity>
+      <motorConstant>{motor_constant}</motorConstant>
+      <momentConstant>{moment_constant}</momentConstant>
+      <commandSubTopic>gazebo/command/motor_speed</commandSubTopic>
+      <actuator_number>{i}</actuator_number>
+      <rotorDragCoefficient>8.06428e-05</rotorDragCoefficient>
+      <rollingMomentCoefficient>1e-06</rollingMomentCoefficient>
+      <motorSpeedPubTopic>motor_speed/{i}</motorSpeedPubTopic>
+      <rotorVelocitySlowdownSim>10</rotorVelocitySlowdownSim>
+      <motorType>velocity</motorType>
+    </plugin>""")
+        rotor_cfg_entries.append(f"""        <rotor>
+          <jointName>rotor_{i}_joint</jointName>
+          <forceConstant>{motor_constant}</forceConstant>
+          <momentConstant>{moment_constant}</momentConstant>
+          <direction>{dir_signs[i]}</direction>
+        </rotor>""")
+
+    plugins_xml = ""
+    if not static:
+        plugins_xml = f"""
+{chr(10).join(motor_plugins)}
+    <plugin filename="gz-sim-multicopter-control-system"
+            name="gz::sim::systems::MulticopterVelocityControl">
+      <robotNamespace>bones</robotNamespace>
+      <commandSubTopic>gazebo/command/twist</commandSubTopic>
+      <enableSubTopic>enable</enableSubTopic>
+      <comLinkName>base_link</comLinkName>
+      <velocityGain>26.0 26.0 34.0</velocityGain>
+      <attitudeGain>12.0 14.0 2.0</attitudeGain>
+      <angularRateGain>3.2 3.8 1.2</angularRateGain>
+      <maximumLinearAcceleration>4.0 4.0 4.0</maximumLinearAcceleration>
+      <maximumLinearVelocity>10.0 10.0 5.0</maximumLinearVelocity>
+      <maximumAngularVelocity>2.5 2.5 1.8</maximumAngularVelocity>
+      <rotorConfiguration>
+{chr(10).join(rotor_cfg_entries)}
+      </rotorConfiguration>
+    </plugin>
+    <plugin filename="gz-sim-odometry-publisher-system"
+            name="gz::sim::systems::OdometryPublisher">
+      <odom_frame>world</odom_frame>
+      <robot_base_frame>base_link</robot_base_frame>
+      <odom_publish_frequency>25</odom_publish_frequency>
+      <odom_topic>/bones/odometry</odom_topic>
+      <dimensions>3</dimensions>
+    </plugin>
+    <plugin filename="gz-sim-joint-state-publisher-system"
+            name="gz::sim::systems::JointStatePublisher">
+      <topic>/bones/joint_states</topic>
+    </plugin>"""
 
     sdf = f"""<?xml version="1.0" ?>
 <sdf version="1.11">
   <model name="Bones">
-    <!-- Stage 1: visual showcase (static hover). Stage 2 enables physics + motors. -->
-    <static>true</static>
+    <static>{'true' if static else 'false'}</static>
+    <enable_wind>true</enable_wind>
     <link name="base_link">
+      <enable_wind>true</enable_wind>
       <inertial>
         <mass>14.5</mass>
         <inertia>
@@ -426,19 +574,21 @@ def build_sdf(model_dir: Path, pbr: bool = False) -> Path:
           <ixy>0</ixy><ixz>0</ixz><iyz>0</iyz>
         </inertia>
       </inertial>
+{collisions}
 {visuals}
+{sensors}
     </link>
 {chr(10).join(rotor_links)}
-{chr(10).join(joints)}
+{chr(10).join(joints)}{plugins_xml}
   </model>
 </sdf>
 """
     cfg = """<model>
   <name>Bones</name>
-  <version>1.0</version>
+  <version>1.1</version>
   <sdf version="1.11">bones.sdf</sdf>
   <author><name>Bones Systems</name></author>
-  <description>Matte anthracite industrial autonomous survey UAV</description>
+  <description>Matte anthracite industrial autonomous survey UAV with physics, motors, and onboard sensors</description>
 </model>
 """
     (model_dir / "bones.sdf").write_text(sdf, encoding="utf-8")
@@ -448,12 +598,15 @@ def build_sdf(model_dir: Path, pbr: bool = False) -> Path:
 
 def main() -> None:
     root = Path(__file__).resolve().parent.parent / "assets" / "models" / "Bones"
-    counts = build_meshes(root / "meshes")
-    build_sdf(root, pbr=os.environ.get("BONES_PBR") == "1")
-    total = sum(counts.values())
-    print(f"Bones model: {len(counts)} meshes, {total} triangles")
-    for k, v in counts.items():
-        print(f"  {k:20s} {v:6d}")
+    if os.environ.get("BONES_SDF_ONLY") != "1":
+        counts = build_meshes(root / "meshes")
+        total = sum(counts.values())
+        print(f"Bones model: {len(counts)} meshes, {total} triangles")
+        for k, v in counts.items():
+            print(f"  {k:20s} {v:6d}")
+    build_sdf(root, pbr=os.environ.get("BONES_PBR") == "1",
+              static=os.environ.get("BONES_STATIC") == "1")
+    print(f"Wrote {root / 'bones.sdf'} (static={os.environ.get('BONES_STATIC') == '1'})")
 
 
 if __name__ == "__main__":

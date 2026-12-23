@@ -483,6 +483,22 @@ def build_environment() -> dict[str, int]:
     return counts
 
 
+def _box_col(name: str, pose: str, size: str) -> str:
+    return f"""    <collision name="{name}">
+      <pose>{pose}</pose>
+      <geometry><box><size>{size}</size></box></geometry>
+      <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface>
+    </collision>"""
+
+
+def _cyl_col(name: str, pose: str, radius: float, length: float) -> str:
+    return f"""    <collision name="{name}">
+      <pose>{pose}</pose>
+      <geometry><cylinder><radius>{radius}</radius><length>{length}</length></cylinder></geometry>
+      <surface><friction><ode><mu>1.1</mu><mu2>1.1</mu2></ode></friction></surface>
+    </collision>"""
+
+
 def build_env_sdf() -> Path:
     names = ["terrain", "apron", "pad_01", "pad_02", "mark_zones", "hangar",
              "warehouse_a", "warehouse_b", "control_tower", "perimeter",
@@ -494,11 +510,44 @@ def build_env_sdf() -> Path:
     </visual>"""
         for n in names
     )
+    collisions = "\n".join([
+        # Ground plane + apron + raised landing pads
+        """    <collision name="ground_plane">
+      <pose>0 0 0 0 0 0</pose>
+      <geometry><plane><normal>0 0 1</normal><size>240 240</size></plane></geometry>
+      <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface>
+    </collision>""",
+        _cyl_col("pad_01_col", f"{PAD_01[0]} {PAD_01[1]} 0.0475 0 0 0", 5.25, 0.095),
+        _cyl_col("pad_02_col", f"{PAD_02[0]} {PAD_02[1]} 0.0475 0 0 0", 5.25, 0.095),
+        # Hangar outer walls & roof (open bay on +X face)
+        _box_col("hangar_rear", "-37.6 0 5.25 0 0 0", "0.8 20.0 10.5"),
+        _box_col("hangar_south", "-24.0 -9.6 5.25 0 0 0", "28.0 0.8 10.5"),
+        _box_col("hangar_north", "-24.0 9.6 5.25 0 0 0", "28.0 0.8 10.5"),
+        _box_col("hangar_roof", "-24.0 0 10.8 0 0 0", "28.6 20.6 0.6"),
+        _box_col("hangar_front_s", "-10.4 -7.75 5.25 0 0 0", "0.8 4.5 10.5"),
+        _box_col("hangar_front_n", "-10.4 7.75 5.25 0 0 0", "0.8 4.5 10.5"),
+        _box_col("hangar_front_top", "-10.4 0 9.05 0 0 0", "0.8 11.0 2.9"),
+        _box_col("hangar_annex", "-22.0 13.2 3.0 0 0 0", "12.0 6.0 6.0"),
+        # Warehouses
+        _box_col("warehouse_a_col", "15.0 25.0 3.5 0 0 0", "20.0 13.0 7.0"),
+        _box_col("warehouse_b_col", "-16.0 -25.0 3.1 0 0 0.04", "17.0 11.0 6.2"),
+        # Control tower
+        _box_col("tower_shaft", "-17.0 19.0 5.5 0 0 0", "5.4 5.4 11.0"),
+        _box_col("tower_cab", "-17.0 19.0 12.95 0 0 0", "7.6 7.6 3.8"),
+        # Perimeter walls
+        _box_col("perim_west", "-45.0 0 1.3 0 0 0", "1.1 76.0 2.6"),
+        _box_col("perim_north", "0 40.0 1.3 0 0 0", "90.0 1.1 2.6"),
+        # Major shipping containers
+        _box_col("container_1", "-26.0 -20.0 1.3 0 0 0", "6.0 2.5 2.6"),
+        _box_col("container_2", "-26.0 -16.4 1.3 0 0 0", "6.0 2.5 2.6"),
+        _box_col("container_3", "23.0 20.0 1.3 0 0 0.3", "6.0 2.5 2.6"),
+    ])
     sdf = f"""<?xml version="1.0" ?>
 <sdf version="1.11">
   <model name="BaseEnvironment">
     <static>true</static>
     <link name="env_link">
+{collisions}
 {visuals}
     </link>
   </model>
@@ -506,10 +555,10 @@ def build_env_sdf() -> Path:
 """
     cfg = """<model>
   <name>BaseEnvironment</name>
-  <version>1.0</version>
+  <version>1.1</version>
   <sdf version="1.11">env.sdf</sdf>
   <author><name>Bones Systems</name></author>
-  <description>Brutalist overcast military base visual showcase</description>
+  <description>Brutalist overcast military base with collision geometry</description>
 </model>
 """
     (MODEL / "env.sdf").write_text(sdf, encoding="utf-8")
@@ -517,8 +566,8 @@ def build_env_sdf() -> Path:
     return MODEL / "env.sdf"
 
 
-def camera(name: str, pose: str, fov: float = 1.05, w: int = 960, h: int = 540,
-           yaw: float = 0.0, pitch: float = 0.0) -> str:
+def camera(name: str, pose: str, fov: float = 1.05, w: int = 640, h: int = 360,
+           yaw: float = 0.0, pitch: float = 0.0, rate: int = 5) -> str:
     return f"""  <model name="{name}">
     <static>true</static>
     <pose>{pose}</pose>
@@ -527,11 +576,12 @@ def camera(name: str, pose: str, fov: float = 1.05, w: int = 960, h: int = 540,
         <pose>0 0 0 0 {pitch} {yaw}</pose>
         <camera>
           <horizontal_fov>{fov}</horizontal_fov>
-          <image><width>{w}</width><height>{h}</height></image>
+          <image><width>{w}</width><height>{h}</height><format>R8G8B8</format></image>
           <clip><near>0.05</near><far>260</far></clip>
         </camera>
         <always_on>1</always_on>
-        <update_rate>1</update_rate>
+        <update_rate>{rate}</update_rate>
+        <topic>/bones/{name}/image</topic>
       </sensor>
     </link>
   </model>"""
@@ -542,20 +592,39 @@ def build_world() -> Path:
     cams = "\n".join([
         # Overview: elevated 3/4 shot of PAD-01, Bones, hangar and tower
         camera("cam_overview", "14 -16 8.5 0 0 0", fov=1.15,
-               yaw=2.29, pitch=0.38),
+               yaw=2.29, pitch=0.38, rate=8),
         # Pad close-up: front-quarter inspection of Bones on PAD-01
         camera("cam_pad_closeup", "3.1 -3.2 2.0 0 0 0", fov=1.05,
-               yaw=2.34, pitch=0.145),
+               yaw=2.34, pitch=0.30, rate=6),
         # Hangar & perimeter establishing shot
         camera("cam_hangar", "4 -12 4.5 0 0 0", fov=1.1,
-               yaw=2.73, pitch=0.015),
+               yaw=2.73, pitch=0.015, rate=4),
         # Second landing pad and warehouses
         camera("cam_pad2", "22 -25 5.0 0 0 0", fov=1.1,
-               yaw=2.20, pitch=0.32),
+               yaw=2.20, pitch=0.32, rate=4),
     ])
     world = f"""<?xml version="1.0" ?>
 <sdf version="1.11">
   <world name="bones_base">
+    <physics name="4ms" type="ignored">
+      <max_step_size>0.004</max_step_size>
+      <real_time_factor>1.0</real_time_factor>
+      <real_time_update_rate>250</real_time_update_rate>
+    </physics>
+
+    <spherical_coordinates>
+      <surface_model>EARTH_WGS84</surface_model>
+      <world_frame_orientation>ENU</world_frame_orientation>
+      <latitude_deg>39.9334</latitude_deg>
+      <longitude_deg>32.8597</longitude_deg>
+      <elevation>900</elevation>
+      <heading_deg>0</heading_deg>
+    </spherical_coordinates>
+
+    <wind>
+      <linear_velocity>0.9 -0.45 0.0</linear_velocity>
+    </wind>
+
     <scene>
       <ambient>0.42 0.46 0.52 1</ambient>
       <background>0.49 0.53 0.58 1</background>
@@ -594,13 +663,37 @@ def build_world() -> Path:
       <intensity>2.4</intensity><cast_shadows>false</cast_shadows>
     </light>
 
+    <plugin filename="gz-sim-physics-system" name="gz::sim::systems::Physics"/>
+    <plugin filename="gz-sim-user-commands-system" name="gz::sim::systems::UserCommands"/>
+    <plugin filename="gz-sim-scene-broadcaster-system" name="gz::sim::systems::SceneBroadcaster"/>
     <plugin filename="gz-sim-sensors-system" name="gz::sim::systems::Sensors">
       <render_engine>ogre2</render_engine>
     </plugin>
+    <plugin filename="gz-sim-imu-system" name="gz::sim::systems::Imu"/>
+    <plugin filename="gz-sim-navsat-system" name="gz::sim::systems::NavSat"/>
+    <plugin filename="gz-sim-wind-effects-system" name="gz::sim::systems::WindEffects">
+      <force_approximation_scaling_factor>0.28</force_approximation_scaling_factor>
+      <horizontal>
+        <magnitude>
+          <time_for_rise>8</time_for_rise>
+          <sin><amplitude_percent>0.35</amplitude_percent><period>35</period></sin>
+          <noise type="gaussian"><mean>0</mean><stddev>0.25</stddev></noise>
+        </magnitude>
+        <direction>
+          <time_for_rise>12</time_for_rise>
+          <sin><amplitude>0.25</amplitude><period>50</period></sin>
+          <noise type="gaussian"><mean>0</mean><stddev>0.08</stddev></noise>
+        </direction>
+      </horizontal>
+      <vertical>
+        <noise type="gaussian"><mean>0</mean><stddev>0.05</stddev></noise>
+      </vertical>
+    </plugin>
+    <plugin filename="gz-sim-particle-emitter-system" name="gz::sim::systems::ParticleEmitter"/>
 
     <include><uri>model://BaseEnvironment</uri></include>
-    <!-- Stage 1: static hover above PAD-01; dynamics arrive in Stage 2. -->
-    <include><uri>model://Bones</uri><pose>0 0 1.35 0 0 0.40</pose></include>
+    <!-- Bones spawns resting cleanly on PAD-01 (pad top 0.095 + foot offset 0.265 = 0.360) -->
+    <include><uri>model://Bones</uri><pose>0 0 0.360 0 0 0.40</pose></include>
 
 {cams}
   </world>
@@ -612,12 +705,14 @@ def build_world() -> Path:
 
 
 def main() -> None:
-    counts = build_environment()
+    import os
+    if os.environ.get("BONES_SDF_ONLY") != "1":
+        counts = build_environment()
+        print(f"Base environment: {len(counts)} meshes, {sum(counts.values())} triangles")
+        for k, v in counts.items():
+            print(f"  {k:20s} {v:6d}")
     build_env_sdf()
     world = build_world()
-    print(f"Base environment: {len(counts)} meshes, {sum(counts.values())} triangles")
-    for k, v in counts.items():
-        print(f"  {k:20s} {v:6d}")
     print("World:", world)
 
 
