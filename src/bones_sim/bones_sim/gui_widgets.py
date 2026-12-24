@@ -163,42 +163,85 @@ class MagazineWidget(QWidget):
         w, h = self.width(), self.height()
         p.fillRect(self.rect(), QColor("#141619"))
 
-        body = QRectF(16, 12, w - 32, h - 52)
+        now = time.monotonic()
+        shot_age = now - self._last_shot_ts
+        flash_t = max(0.0, 1.0 - shot_age / 0.28) if shot_age < 0.28 else 0.0
+        kick_y = int(round(3.0 * flash_t))
+
+        body = QRectF(14, 10 + kick_y, w - 28, h - 42)
         grad = QLinearGradient(0, body.top(), 0, body.bottom())
-        grad.setColorAt(0.0, QColor("#2d3d40"))
-        grad.setColorAt(0.45, QColor("#1f2a2c"))
-        grad.setColorAt(1.0, QColor("#14191b"))
+        grad.setColorAt(0.0, QColor("#2a3239"))
+        grad.setColorAt(0.5, QColor("#1b2126"))
+        grad.setColorAt(1.0, QColor("#13171b"))
         p.setBrush(QBrush(grad))
-        p.setPen(QPen(QColor("#4f6d70"), 1.2))
-        p.drawRoundedRect(body, 7, 7)
+        border_col = QColor(255, 168, 72) if flash_t > 0.15 else QColor("#495663")
+        p.setPen(QPen(border_col, 1.4 if flash_t > 0.15 else 1.1))
+        p.drawRoundedRect(body, 6, 6)
 
-        # Magazine level bar (ammo / capacity)
+        # Individual stylized charge / cartridge cells
+        slots = max(1, min(12, self._capacity))
+        pad_x = 10.0
+        gap = 5.0
+        cell_w = max(8.0, (body.width() - pad_x * 2.0 - gap * (slots - 1)) / slots)
+        cell_h = body.height() - 16.0
+        pulse = 0.5 + 0.5 * math.sin(now * 9.0)
+        for i in range(slots):
+            cx = body.left() + pad_x + i * (cell_w + gap)
+            cy = body.top() + 8.0
+            cell_rect = QRectF(cx, cy, cell_w, cell_h)
+            if self._reloading:
+                a = int(95 + 115 * pulse)
+                p.setBrush(QColor(74, 142, 212, a))
+                p.setPen(QPen(QColor("#78b4f0"), 1.0))
+            elif i < self._ammo:
+                cg = QLinearGradient(cx, cy, cx, cy + cell_h)
+                cg.setColorAt(0.0, QColor("#ffd07a"))
+                cg.setColorAt(0.35, QColor("#d98b32"))
+                cg.setColorAt(1.0, QColor("#7a4a18"))
+                p.setBrush(QBrush(cg))
+                p.setPen(QPen(QColor("#ffe2a8"), 0.8))
+            else:
+                p.setBrush(QColor("#111418"))
+                p.setPen(QPen(QColor("#363d45"), 0.9))
+            p.drawRoundedRect(cell_rect, 2.5, 2.5)
+
+        # Progress bar below magazine body (no label overlap!)
         fill = max(0.0, min(1.0, self._ammo / max(1, self._capacity)))
-        bar = QRectF(16, h - 30, (w - 32) * fill, 8)
-        if not self._reloading and self._ammo > 0:
-            p.setBrush(QBrush(QColor("#c9a24a")))
-        elif self._reloading:
-            p.setBrush(QBrush(QColor("#467eb0")))
-        else:
-            p.setBrush(QBrush(QColor("#5a4224")))
+        track = QRectF(14, h - 26, w - 28, 6)
+        p.setBrush(QColor("#1e2328"))
         p.setPen(Qt.NoPen)
-        p.drawRoundedRect(bar, 3, 3)
-
-        p.setPen(QColor("#dce8e8"))
-        p.setFont(QFont("DejaVu Sans Mono", 9, QFont.Bold))
-        p.drawText(QRectF(16, h - 42, w - 32, 20), Qt.AlignVCenter | Qt.AlignLeft, f"KURŞUN {self._ammo}/{self._capacity}")
+        p.drawRoundedRect(track, 2.5, 2.5)
+        bar_w = track.width() * (pulse if self._reloading else fill)
+        bar = QRectF(track.left(), track.top(), bar_w, track.height())
         if self._reloading:
-            p.setFont(QFont("DejaVu Sans Mono", 8, QFont.Bold))
-            p.setPen(QColor("#7fb3e8"))
-            p.drawText(QRectF(16, h - 26, w - 32, 16), Qt.AlignVCenter | Qt.AlignLeft, "DOLUYOR...")
+            p.setBrush(QBrush(QColor("#4a90d9")))
+        elif self._ammo > 0:
+            p.setBrush(QBrush(QColor("#e5a23e")))
+        else:
+            p.setBrush(QBrush(QColor("#6e4320")))
+        p.drawRoundedRect(bar, 2.5, 2.5)
 
-        # Firing tracer flash
-        if time.monotonic() - self._last_shot_ts < 0.35:
-            age = time.monotonic() - self._last_shot_ts
-            alpha = int(190 * (1.0 - age / 0.35))
-            p.setBrush(QColor(255, 220, 120, max(0, alpha)))
+        # Crisp status line cleanly below bar
+        p.setPen(QColor("#dce4ec"))
+        p.setFont(QFont("DejaVu Sans Mono", 8.5, QFont.Bold))
+        p.drawText(QRectF(14, h - 18, (w - 28) * 0.58, 16), Qt.AlignVCenter | Qt.AlignLeft, f"ŞARJÖR {self._ammo}/{self._capacity}")
+        if self._reloading:
+            p.setPen(QColor("#7fb3e8"))
+            p.drawText(QRectF(14, h - 18, w - 28, 16), Qt.AlignVCenter | Qt.AlignRight, "DOLUYOR...")
+        elif self._ammo <= 0:
+            p.setPen(QColor("#f08a6c"))
+            p.drawText(QRectF(14, h - 18, w - 28, 16), Qt.AlignVCenter | Qt.AlignRight, "BOŞ")
+        else:
+            p.setPen(QColor("#99a6b3"))
+            p.drawText(QRectF(14, h - 18, w - 28, 16), Qt.AlignVCenter | Qt.AlignRight, "HAZIR")
+
+        # Subtle orange-white muzzle flash glow on virtual shot
+        if flash_t > 0.02:
+            p.setBrush(QColor(255, 198, 96, int(145 * flash_t)))
             p.setPen(Qt.NoPen)
-            p.drawEllipse(QPointF(w / 2.0, h / 2.0), 26.0, 26.0)
+            p.drawEllipse(QPointF(w - 24.0, body.center().y()), 16.0 + 18.0 * (1.0 - flash_t), 10.0 + 8.0 * flash_t)
+            p.setBrush(QColor(255, 248, 220, int(195 * flash_t)))
+            p.drawEllipse(QPointF(w - 24.0, body.center().y()), 7.0, 5.0)
         p.end()
 
 
@@ -710,6 +753,8 @@ class CameraHudWidget(QWidget):
         self._shot_flash_until = 0.0
         self._vfx_hud: dict = {"active": False, "flash_alpha": 0.0, "shockwave_r": 0.0,
                                "shockwave_alpha": 0.0, "smoke_alpha": 0.0, "shake_dx": 0.0, "shake_dy": 0.0}
+        self._arcade_hud: dict = {"active": False}
+        self._arcade_hud_was_active = False
         self._last_det_run_ts = 0.0
         self._vfx_hud_was_active = False
 
@@ -718,6 +763,13 @@ class CameraHudWidget(QWidget):
         self._vfx_hud = state
         if is_act or self._vfx_hud_was_active:
             self._vfx_hud_was_active = is_act
+            self.update()
+
+    def set_arcade_hud(self, state: dict) -> None:
+        is_act = bool(state.get("active", False))
+        self._arcade_hud = state
+        if is_act or self._arcade_hud_was_active:
+            self._arcade_hud_was_active = is_act
             self.update()
 
     def _run_detector(self, qimg: QImage) -> tuple[list[Detection], tuple[int, int, int, int, float] | None]:
@@ -916,6 +968,146 @@ class CameraHudWidget(QWidget):
             fl_a = float(vfx_state.get("flash_alpha", 0.0))
             if fl_a > 0.02:
                 p.fillRect(r, QColor(255, 232, 180, int(190 * min(1.0, fl_a))))
+
+        # Gamified Hologram Range & Virtual VFX overlay (completely decoupled from flight/OpenCV)
+        arc = self._arcade_hud or {}
+        if arc.get("active"):
+            w_hud, h_hud = float(self.width()), float(self.height())
+            # 1. Hologram target indicators at their predefined screen anchors
+            for tv in arc.get("targets_view") or []:
+                ax, ay = tv["anchor"]
+                px, py = ax * w_hud, ay * h_hud
+                if tv["state"] == "ACTIVE":
+                    is_sel = bool(tv.get("selected"))
+                    col = QColor("#ff7b3b") if is_sel else QColor(64, 224, 238, 195)
+                    rad_h = 15.0 if is_sel else 11.5
+                    p.setBrush(QColor(col.red(), col.green(), col.blue(), 42))
+                    p.setPen(QPen(col, 2.0 if is_sel else 1.3))
+                    p.drawEllipse(QPointF(px, py), rad_h, rad_h)
+                    p.setBrush(col)
+                    p.setPen(Qt.NoPen)
+                    p.drawEllipse(QPointF(px, py), 3.0, 3.0)
+                    p.setFont(QFont("DejaVu Sans Mono", 6.8, QFont.Bold))
+                    p.setPen(col)
+                    p.drawText(QRectF(px - 22, py + rad_h + 1, 44, 12), Qt.AlignCenter, f"H-{tv['id']}")
+                else:
+                    p.setBrush(Qt.NoBrush)
+                    p.setPen(QPen(QColor(160, 170, 180, 90), 1.0, Qt.DashLine))
+                    p.drawEllipse(QPointF(px, py), 9.0, 9.0)
+
+            # 2. Muzzle flash glow (bottom-center emitter point)
+            mz_a = float(arc.get("muzzle_flash_alpha", 0.0))
+            ox_m, oy_m = w_hud * 0.5, h_hud - 28.0
+            if mz_a > 0.02:
+                p.setBrush(QColor(255, 168, 58, int(145 * mz_a)))
+                p.setPen(Qt.NoPen)
+                p.drawEllipse(QPointF(ox_m, oy_m), 26.0 * mz_a + 10.0, 16.0 * mz_a + 8.0)
+                p.setBrush(QColor(255, 246, 210, int(225 * mz_a)))
+                p.drawEllipse(QPointF(ox_m, oy_m), 9.0 * mz_a + 4.0, 6.0 * mz_a + 3.0)
+
+            # 3. Traveling glowing orange-white tracer streak
+            if arc.get("tracer_active"):
+                tp = float(arc.get("tracer_progress", 0.0))
+                tax, tay = arc.get("tracer_anchor", (0.5, 0.36))
+                tx_end, ty_end = tax * w_hud, tay * h_hud
+                tail_p = max(0.0, tp - 0.34)
+                p1 = QPointF(ox_m + (tx_end - ox_m) * tail_p, oy_m + (ty_end - oy_m) * tail_p)
+                p2 = QPointF(ox_m + (tx_end - ox_m) * tp, oy_m + (ty_end - oy_m) * tp)
+                p.setPen(QPen(QColor(255, 118, 28, 175), 6.0, Qt.SolidLine, Qt.RoundCap))
+                p.drawLine(p1, p2)
+                p.setPen(QPen(QColor(255, 244, 200, 245), 2.4, Qt.SolidLine, Qt.RoundCap))
+                p.drawLine(p1, p2)
+
+            # 4. Impact smoke puff, radiating sparks, scattering dark debris chips & hit-marker
+            hit_a = float(arc.get("hit_marker_alpha", 0.0))
+            if hit_a > 0.02:
+                hp = float(arc.get("hit_progress", 0.0))
+                hax, hay = arc.get("hit_anchor", (0.5, 0.36))
+                hx, hy = hax * w_hud, hay * h_hud
+                # Translucent billowing grey smoke puff
+                p.setBrush(QColor(150, 146, 140, int(115 * hit_a)))
+                p.setPen(Qt.NoPen)
+                sr_base = 12.0 + hp * 28.0
+                p.drawEllipse(QPointF(hx - 6.0 * hp, hy - 8.0 * hp), sr_base, sr_base * 0.78)
+                p.drawEllipse(QPointF(hx + 10.0 * hp, hy - 4.0 * hp), sr_base * 0.72, sr_base * 0.60)
+                # Scattering dark debris chips + radiating orange sparks
+                for dx_d, dy_d, seg_l, rot_d, kind_d in arc.get("debris_2d") or []:
+                    spread = 16.0 + hp * 58.0
+                    px_d = hx + dx_d * spread
+                    py_d = hy + dy_d * spread + (hp * hp * 18.0 if kind_d == "chip" else 0.0)
+                    if kind_d == "spark":
+                        p.setPen(QPen(QColor(255, 168, 52, int(235 * hit_a)), 1.8, Qt.SolidLine, Qt.RoundCap))
+                        p.drawLine(
+                            QPointF(px_d, py_d),
+                            QPointF(px_d + math.cos(rot_d) * seg_l, py_d + math.sin(rot_d) * seg_l),
+                        )
+                    else:
+                        p.setBrush(QColor(34, 28, 26, int(220 * hit_a)))
+                        p.setPen(Qt.NoPen)
+                        p.drawRect(QRectF(px_d - 2.2, py_d - 1.5, 4.4, 3.0))
+                # Crisp hit-marker cross (X)
+                p.setPen(QPen(QColor(255, 232, 180, int(245 * hit_a)), 2.2))
+                for sx_s, sy_s in ((-1, -1), (1, -1), (-1, 1), (1, 1)):
+                    p.drawLine(
+                        QPointF(hx + sx_s * 5.0, hy + sy_s * 5.0),
+                        QPointF(hx + sx_s * (13.0 + 4.0 * hp), hy + sy_s * (13.0 + 4.0 * hp)),
+                    )
+
+            # 5. Floating score/combo popup
+            pop_txt = str(arc.get("score_popup_text", ""))
+            pop_a = float(arc.get("score_popup_alpha", 0.0))
+            if pop_txt and pop_a > 0.02:
+                pp = float(arc.get("score_popup_progress", 0.0))
+                hax, hay = arc.get("hit_anchor", (0.5, 0.36))
+                p.setFont(QFont("DejaVu Sans Mono", 11, QFont.Bold))
+                p.setPen(QColor(255, 214, 102, int(250 * pop_a)))
+                p.drawText(
+                    QRectF(hax * w_hud - 60, hay * h_hud - 28 - pp * 28.0, 120, 22),
+                    Qt.AlignCenter,
+                    pop_txt,
+                )
+
+            # 6. Compact top-right arcade score/combo/wave pill
+            mode_tag = "OTO" if arc.get("auto_running") else ("OTO·HAZIR" if arc.get("mode") == "AUTO" else "MANUEL")
+            pill_txt = (
+                f"{mode_tag}  ·  SKOR {arc.get('score', 0)}  ·  x{arc.get('combo', 0)}"
+                f"  ·  HEDEF {arc.get('active_targets', 0)}/{arc.get('target_count', 0)}"
+            )
+            pill_w = min(w_hud - 224.0, 320.0)
+            if pill_w > 160.0 and enemy_count == 0:
+                pr = QRectF(w_hud - pill_w - 6.0, 6.0, pill_w, 19.0)
+                p.setBrush(QColor(14, 18, 24, 205))
+                p.setPen(QPen(QColor("#e5a23e") if arc.get("auto_running") else QColor("#456173"), 1.0))
+                p.drawRoundedRect(pr, 3.0, 3.0)
+                p.setFont(QFont("DejaVu Sans Mono", 7.3, QFont.Bold))
+                p.setPen(QColor("#f5e3b8") if arc.get("auto_running") else QColor("#cfe3f0"))
+                p.drawText(pr, Qt.AlignCenter, pill_txt)
+
+            # 7. Cinematic KAMIKAZE fade/vignette + end card + respawn countdown
+            if arc.get("cinematic_active"):
+                fade = float(arc.get("cinematic_fade", 0.5))
+                p.fillRect(r, QColor(10, 10, 12, int(255 * min(0.84, fade))))
+                card_w = min(w_hud - 36.0, 370.0)
+                card_h = 112.0
+                card = QRectF((w_hud - card_w) * 0.5, (h_hud - card_h) * 0.5, card_w, card_h)
+                p.setBrush(QColor(18, 20, 24, 236))
+                p.setPen(QPen(QColor("#d96b38"), 1.6))
+                p.drawRoundedRect(card, 6.0, 6.0)
+                p.setFont(QFont("Noto Sans", 11.5, QFont.Bold))
+                p.setPen(QColor("#ffbe85"))
+                p.drawText(QRectF(card.left() + 10, card.top() + 12, card.width() - 20, 24), Qt.AlignCenter, str(arc.get("cinematic_title", "")))
+                p.setFont(QFont("DejaVu Sans Mono", 8.2, QFont.Bold))
+                p.setPen(QColor("#e2e8f0"))
+                p.drawText(QRectF(card.left() + 10, card.top() + 40, card.width() - 20, 20), Qt.AlignCenter, str(arc.get("cinematic_summary", "")))
+                dmg = str(arc.get("cinematic_damage", "HAFİF (Sanal)"))
+                p.setPen(QColor("#ff8e66"))
+                p.drawText(QRectF(card.left() + 10, card.top() + 62, card.width() - 20, 18), Qt.AlignCenter, f"Görsel Etki Sınıfı: {dmg}")
+                p.setPen(QColor("#9be0b5"))
+                p.drawText(
+                    QRectF(card.left() + 10, card.top() + 84, card.width() - 20, 18),
+                    Qt.AlignCenter,
+                    f"Yeniden Doğuş: {float(arc.get('respawn_countdown', 0.0)):.1f} sn",
+                )
 
         # Subtle aviation crosshair overlay
         cx, cy = self.width() / 2.0, self.height() / 2.0

@@ -178,6 +178,57 @@ def build_shockwave_sdf(name: str, stage: int) -> str:
     return _make_sdf(name, vis)
 
 
+def build_debris_sdf(name: str, stage: int) -> str:
+    """Dark scattering debris chips + radiating orange spark streaks (OGRE 1-safe)."""
+    spread = 0.65 + 0.95 * max(0, stage)
+    rise = 0.55 + 0.35 * max(0, stage) if stage < 2 else 0.18
+    vis = ""
+    # 10 irregular dark debris chips arcing outward
+    for i in range(10):
+        ang = i * (2.0 * math.pi / 10.0) + stage * 0.41
+        dist = spread * (0.55 + 0.45 * ((i * 3) % 5) / 4.0)
+        dx = math.cos(ang) * dist
+        dy = math.sin(ang) * dist
+        dz = max(0.05, rise * (0.45 + 0.55 * ((i * 7) % 5) / 4.0) - (0.32 if stage >= 2 else 0.0))
+        sx = 0.09 + 0.04 * (i % 3)
+        sy = 0.06 + 0.03 * ((i + 1) % 3)
+        sz = 0.025 + 0.015 * (i % 2)
+        rot_r = 0.4 * (i % 4) + stage * 0.7
+        rot_p = 0.5 * ((i + 1) % 3) + stage * 0.6
+        vis += _visual_box(
+            f"d{i}",
+            f"{dx:.2f} {dy:.2f} {dz:.2f} {rot_r:.2f} {rot_p:.2f} {ang:.2f}",
+            f"{sx:.3f} {sy:.3f} {sz:.3f}",
+            "0.11 0.10 0.09 1", "0.14 0.12 0.11 1", "0.02 0.01 0.01 1",
+            0.0 if stage < 2 else 0.35,
+        )
+    # 6 bright orange spark streaks on early stages
+    if stage < 2:
+        for i in range(6):
+            ang = i * (2.0 * math.pi / 6.0) + 0.25 + stage * 0.28
+            dist = spread * (0.85 + 0.30 * (i % 2))
+            sx, sy = math.cos(ang) * dist, math.sin(ang) * dist
+            sz = 0.30 + 0.32 * ((i * 5) % 4) / 3.0 + stage * 0.20
+            vis += _visual_box(
+                f"sp{i}",
+                f"{sx:.2f} {sy:.2f} {sz:.2f} 0 0.35 {ang:.2f}",
+                "0.30 0.03 0.03",
+                "1 0.74 0.24 1", "1 0.70 0.20 1", "1 0.64 0.16 1",
+                0.15,
+            )
+    return _make_sdf(name, vis)
+
+
+def build_scorch_decal_sdf(name: str, radius: float = 1.45) -> str:
+    """Thin temporary dark impact ring/decal resting near the ground/event center."""
+    r = max(0.35, float(radius))
+    vis = (
+        _visual_cylinder("scorch_core", "0 0 0.02 0 0 0", r * 0.58, 0.015, "0.06 0.05 0.05 1", "0.08 0.07 0.06 1", "0.02 0.01 0.00 1", 0.35)
+        + _visual_cylinder("scorch_outer", "0 0 0.01 0 0 0", r, 0.010, "0.14 0.12 0.10 1", "0.16 0.14 0.12 1", "0.0 0.0 0.0 1", 0.58)
+    )
+    return _make_sdf(name, vis)
+
+
 def ensure_sfx_wav(path: Path = DEFAULT_SFX_PATH) -> Path:
     """Synthesize a crisp cinematic sub-boom + filtered noise whoosh WAV (pure numpy + stdlib)."""
     if path.exists() and path.stat().st_size > 1000:
@@ -285,10 +336,14 @@ class VfxTimeline:
     shockwave_end_s: float = 1.05
     fire_stages_s: tuple[float, float, float] = (0.0, 0.42, 0.85)
     fire_end_s: float = 1.38
+    debris_stages_s: tuple[float, float, float] = (0.05, 0.40, 0.92)
+    debris_end_s: float = 2.25
+    decal_end_s: float = 3.15
     smoke_stages_s: tuple[float, float, float] = (0.22, 0.88, 1.75)
     smoke_end_s: float = 3.05
     components: list[str] = field(default_factory=lambda: [
         "point_light_flash", "ambient_light_shift", "fire_emitters",
+        "debris_chips", "scorch_decal",
         "smoke_emitters", "shockwave_ring", "camera_shake", "audio_sfx",
     ])
 
@@ -659,6 +714,28 @@ class VfxPlayer:
                         done_flags.add("smoke_end")
                         if "smoke" in active_by_group:
                             futs.append(pool.submit(self._remove, active_by_group.pop("smoke")))
+
+                    # 5. Dark scattering debris chips + orange sparks + ground decal
+                    for idx, st_t in enumerate(tl.debris_stages_s):
+                        key = f"deb_{idx}"
+                        if age >= st_t and key not in done_flags:
+                            done_flags.add(key)
+                            nm = f"vfx_debris_{eid}_{idx}"
+                            async_swap("debris", nm, build_debris_sdf(nm, idx), max(0.25, z - 0.15))
+                    if age >= tl.debris_end_s and "deb_end" not in done_flags:
+                        done_flags.add("deb_end")
+                        if "debris" in active_by_group:
+                            futs.append(pool.submit(self._remove, active_by_group.pop("debris")))
+                    if "decal_on" not in done_flags and age >= 0.08:
+                        done_flags.add("decal_on")
+                        decal_nm = f"vfx_decal_{eid}"
+                        decal_z = max(0.05, float(config.PAD_TOP_Z))
+                        active_by_group["decal"] = decal_nm
+                        futs.append(pool.submit(self._spawn, decal_nm, build_scorch_decal_sdf(decal_nm), x, y, decal_z))
+                    if age >= tl.decal_end_s and "decal_end" not in done_flags:
+                        done_flags.add("decal_end")
+                        if "decal" in active_by_group:
+                            futs.append(pool.submit(self._remove, active_by_group.pop("decal")))
 
                     if age >= tl.duration_s:
                         completed = True

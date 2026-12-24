@@ -71,6 +71,9 @@ def _fast_timeline() -> VfxTimeline:
         shockwave_end_s=0.22,
         fire_stages_s=(0.0, 0.09, 0.18),
         fire_end_s=0.24,
+        debris_stages_s=(0.02, 0.10, 0.20),
+        debris_end_s=0.28,
+        decal_end_s=0.32,
         smoke_stages_s=(0.05, 0.14, 0.22),
         smoke_end_s=0.32,
     )

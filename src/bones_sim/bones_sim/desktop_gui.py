@@ -80,6 +80,12 @@ from std_msgs.msg import Float64, String
 
 from bones_sim import config
 from bones_sim.path_planner import plan_path
+from bones_sim.arcade_range import (
+    ArcadeRangeController,
+    HOLOGRAM_SLOTS,
+    MODE_AUTO,
+    MODE_MANUAL,
+)
 from bones_sim.vfx_player import DEFAULT_DEMO_POS, DEFAULT_LOG_PATH, VfxPlayer
 from bones_sim.vision import Detection, detect_landmarks
 from bones_sim.waypoint_arrival import (
@@ -159,6 +165,11 @@ class BonesDesktopWindow(QMainWindow):
             on_state_change=self._on_arrival_state_change,
             on_proximity_stage=self._on_proximity_stage,
             threshold_m=DEFAULT_ARRIVAL_THRESHOLD_M,
+        )
+        # Standalone gamified hologram range & automatic cinematic event loop
+        self.arcade_range = ArcadeRangeController(
+            vfx_player=self.vfx_player,
+            target_count=4,
         )
 
         self._build_ui()
@@ -741,6 +752,50 @@ class BonesDesktopWindow(QMainWindow):
         self.cam_hud = CameraHudWidget()
         lay.addWidget(self.cam_hud, 1)
 
+        # Compact Hologram Range / Auto-Demo strip right below the live HUD
+        arc_strip = QHBoxLayout()
+        arc_strip.setSpacing(6)
+        arc_strip.addWidget(QLabel("Poligon Mod:"))
+        self.cmb_hud_mode = QComboBox()
+        self.cmb_hud_mode.addItem("Manuel", MODE_MANUAL)
+        self.cmb_hud_mode.addItem("Otomatik", MODE_AUTO)
+        self.cmb_hud_mode.setFixedWidth(96)
+        self.cmb_hud_mode.setFocusPolicy(Qt.NoFocus)
+        self.cmb_hud_mode.currentIndexChanged.connect(
+            lambda: self._set_arcade_mode(str(self.cmb_hud_mode.currentData() or MODE_MANUAL))
+        )
+        arc_strip.addWidget(self.cmb_hud_mode)
+
+        self.btn_hud_auto = QPushButton("Otomatik Başlat")
+        self.btn_hud_auto.setObjectName("startAutoBtn")
+        self.btn_hud_auto.setFixedHeight(26)
+        self.btn_hud_auto.setFocusPolicy(Qt.NoFocus)
+        self.btn_hud_auto.clicked.connect(self._toggle_arcade_auto)
+        arc_strip.addWidget(self.btn_hud_auto)
+
+        arc_strip.addWidget(QLabel("Hedef:"))
+        self.spn_hud_targets = QSpinBox()
+        self.spn_hud_targets.setRange(1, len(HOLOGRAM_SLOTS))
+        self.spn_hud_targets.setValue(4)
+        self.spn_hud_targets.setFixedWidth(48)
+        self.spn_hud_targets.setFocusPolicy(Qt.StrongFocus)
+        self.spn_hud_targets.valueChanged.connect(self._on_arcade_count_changed)
+        arc_strip.addWidget(self.spn_hud_targets)
+
+        btn_hud_fire = QPushButton("Sanal Ateşleme")
+        btn_hud_fire.setFixedHeight(26)
+        btn_hud_fire.setFocusPolicy(Qt.NoFocus)
+        btn_hud_fire.clicked.connect(self._arcade_fire_demo)
+        arc_strip.addWidget(btn_hud_fire)
+
+        btn_hud_kam = QPushButton("Sinematik Olay")
+        btn_hud_kam.setFixedHeight(26)
+        btn_hud_kam.setFocusPolicy(Qt.NoFocus)
+        btn_hud_kam.clicked.connect(self._arcade_kamikaze_demo)
+        arc_strip.addWidget(btn_hud_kam)
+        arc_strip.addStretch(1)
+        lay.addLayout(arc_strip)
+
         gb_sens = QGroupBox("Anlık Sensör Verileri (Gazebo IMU · GPS · Barometre · Mesafe)")
         sg = QGridLayout(gb_sens)
         sg.setHorizontalSpacing(10)
@@ -1058,12 +1113,99 @@ img{{width:100%;border-radius:2px}}figcaption{{font-size:11px;color:#9ea6b0;marg
         fp.write_text(doc, encoding="utf-8")
         self._append_alert({"ts": time.time(), "level": "BİLGİ", "message": f"HTML görev raporu oluşturuldu: {fp}"})
 
-    # ---------------- Sekme 5: Bağımsız VFX ve Target_Marker Durum Makinesi
+    # ---------------- Sekme 5: Bağımsız VFX, Hologram Poligon ve Target_Marker Durum Makinesi
     def _build_vfx_tab(self) -> QWidget:
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
         w = QWidget()
         lay = QVBoxLayout(w)
         lay.setContentsMargins(10, 10, 10, 10)
         lay.setSpacing(10)
+
+        # ---- Oyunlaştırılmış Hologram Poligon & Otomatik Sinematik Döngü
+        gb_arc = QGroupBox("Hologram Poligon & Otomatik Sinematik Döngü (Sanal VFX)")
+        ag = QGridLayout(gb_arc)
+        ag.setSpacing(7)
+
+        mode_row = QHBoxLayout()
+        mode_row.addWidget(QLabel("Çalışma Modu:"))
+        self.rb_arc_manual = QRadioButton("Manuel")
+        self.rb_arc_auto = QRadioButton("Otomatik")
+        self.rb_arc_manual.setChecked(True)
+        self.rb_arc_manual.setFocusPolicy(Qt.NoFocus)
+        self.rb_arc_auto.setFocusPolicy(Qt.NoFocus)
+        grp_arc = QButtonGroup(gb_arc)
+        grp_arc.addButton(self.rb_arc_manual)
+        grp_arc.addButton(self.rb_arc_auto)
+        self.rb_arc_manual.toggled.connect(lambda c: c and self._set_arcade_mode(MODE_MANUAL))
+        self.rb_arc_auto.toggled.connect(lambda c: c and self._set_arcade_mode(MODE_AUTO))
+        mode_row.addWidget(self.rb_arc_manual)
+        mode_row.addWidget(self.rb_arc_auto)
+        mode_row.addSpacing(12)
+        mode_row.addWidget(QLabel("Hedef Sayısı:"))
+        self.spn_arc_targets = QSpinBox()
+        self.spn_arc_targets.setRange(1, len(HOLOGRAM_SLOTS))
+        self.spn_arc_targets.setValue(4)
+        self.spn_arc_targets.setFixedWidth(56)
+        self.spn_arc_targets.setFocusPolicy(Qt.StrongFocus)
+        self.spn_arc_targets.valueChanged.connect(self._on_arcade_count_changed)
+        mode_row.addWidget(self.spn_arc_targets)
+        mode_row.addStretch(1)
+        ag.addLayout(mode_row, 0, 0, 1, 3)
+
+        self.btn_arc_auto = QPushButton("Otomatik Başlat")
+        self.btn_arc_auto.setObjectName("startAutoBtn")
+        self.btn_arc_auto.setMinimumHeight(32)
+        self.btn_arc_auto.setFocusPolicy(Qt.NoFocus)
+        self.btn_arc_auto.clicked.connect(self._toggle_arcade_auto)
+
+        btn_arc_fire = QPushButton("Sanal Ateşleme (Demo)")
+        btn_arc_fire.setMinimumHeight(32)
+        btn_arc_fire.setFocusPolicy(Qt.NoFocus)
+        btn_arc_fire.clicked.connect(self._arcade_fire_demo)
+
+        btn_arc_kam = QPushButton("Sinematik Olay (Kamikaze VFX)")
+        btn_arc_kam.setMinimumHeight(32)
+        btn_arc_kam.setFocusPolicy(Qt.NoFocus)
+        btn_arc_kam.clicked.connect(self._arcade_kamikaze_demo)
+
+        ag.addWidget(self.btn_arc_auto, 1, 0)
+        ag.addWidget(btn_arc_fire, 1, 1)
+        ag.addWidget(btn_arc_kam, 1, 2)
+
+        btn_arc_spawn = QPushButton("Hedefleri Yenile")
+        btn_arc_spawn.setMinimumHeight(26)
+        btn_arc_spawn.setFocusPolicy(Qt.NoFocus)
+        btn_arc_spawn.clicked.connect(lambda: self.arcade_range.spawn_targets())
+        btn_arc_reset = QPushButton("Poligonu Sıfırla")
+        btn_arc_reset.setMinimumHeight(26)
+        btn_arc_reset.setFocusPolicy(Qt.NoFocus)
+        btn_arc_reset.clicked.connect(self._arcade_reset)
+        ag.addWidget(btn_arc_spawn, 2, 0)
+        ag.addWidget(btn_arc_reset, 2, 1, 1, 2)
+
+        self.lbl_arc_status = QLabel("DURUM: HAZIR  ·  Hedef: 0/4  ·  Dalga: 1  ·  Havuz FX: 0")
+        self.lbl_arc_score = QLabel("SKOR: 0  ·  EN YÜKSEK: 0  ·  KOMBO: x0  ·  Kamikaze'ye: 5 isabet")
+        for idx, lbl in enumerate((self.lbl_arc_status, self.lbl_arc_score)):
+            lbl.setWordWrap(True)
+            lbl.setStyleSheet(
+                "font-family: 'DejaVu Sans Mono', monospace; font-size: 10.5px; "
+                "color: #f5dfb0; background-color: #191c1f; border: 1px solid #3c3a30; "
+                "border-radius: 2px; padding: 4px 7px;"
+            )
+            ag.addWidget(lbl, 3 + idx, 0, 1, 3)
+
+        arc_hint = QLabel(
+            "Uçuş kontrolcüsü, PID, EKF ve OpenCV tespitlerinden tamamen bağımsızdır. "
+            "Otomatik modda hologram hedefler oluşturulur, sistem sırayla hedef seçer, "
+            "sanal iz/kıvılcım/duman/ses ve skor animasyonu oynatır; hedefler parçalanıp yenilenir. "
+            "Her 5 isabette otomatik sinematik KAMIKAZE olayı ve yeniden doğuş ekranı tetiklenir."
+        )
+        arc_hint.setWordWrap(True)
+        arc_hint.setStyleSheet("color: #8f98a3; font-size: 9.6px;")
+        ag.addWidget(arc_hint, 5, 0, 1, 3)
+        lay.addWidget(gb_arc)
 
         gb_vfx = QGroupBox("Sinematik VFX ve Olay Oynatıcı (Uçuş Fiziğinden Bağımsız)")
         vg = QGridLayout(gb_vfx)
@@ -1074,7 +1216,7 @@ img{{width:100%;border-radius:2px}}figcaption{{font-size:11px;color:#9ea6b0;marg
         self.chk_vfx_enabled.toggled.connect(self.vfx_player.set_enabled)
         self.chk_vfx_audio = QCheckBox("Ses Efekti (SFX)")
         self.chk_vfx_audio.setChecked(True)
-        self.chk_vfx_audio.toggled.connect(lambda c: setattr(self.vfx_player, "audio_enabled", c))
+        self.chk_vfx_audio.toggled.connect(self._toggle_vfx_audio)
         vg.addWidget(self.chk_vfx_enabled, 0, 0)
         vg.addWidget(self.chk_vfx_audio, 0, 1)
 
@@ -1240,7 +1382,81 @@ img{{width:100%;border-radius:2px}}figcaption{{font-size:11px;color:#9ea6b0;marg
         lay.addWidget(gb_nav)
         lay.addStretch(1)
         self.minimap.nav_target_marker = (DEFAULT_TARGET_POS[0], DEFAULT_TARGET_POS[1])
-        return w
+        scroll.setWidget(w)
+        return scroll
+
+    def _toggle_vfx_audio(self, enabled: bool) -> None:
+        self.vfx_player.audio_enabled = bool(enabled)
+        self.arcade_range.audio_enabled = bool(enabled)
+
+    def _set_arcade_mode(self, mode: str) -> None:
+        self.arcade_range.set_mode(mode)
+        self._sync_arcade_ui()
+
+    def _toggle_arcade_auto(self) -> None:
+        running = self.arcade_range.toggle_auto()
+        self._sync_arcade_ui()
+        self._append_alert({
+            "ts": time.time(),
+            "level": "BİLGİ",
+            "message": f"Hologram Poligon otomatik döngü {'başlatıldı' if running else 'durduruldu'} ({self.arcade_range.target_count} hedef)",
+        })
+
+    def _on_arcade_count_changed(self, value: int) -> None:
+        self.arcade_range.set_target_count(int(value))
+        self._sync_arcade_ui()
+
+    def _arcade_fire_demo(self) -> None:
+        self.arcade_range.trigger_virtual_fire()
+        self._sync_arcade_ui()
+
+    def _arcade_kamikaze_demo(self) -> None:
+        self.arcade_range.trigger_cinematic_kamikaze(reason="gui_arcade_cinematic")
+        self._sync_arcade_ui()
+
+    def _arcade_reset(self) -> None:
+        self.arcade_range.reset()
+        self._sync_arcade_ui()
+
+    def _sync_arcade_ui(self) -> None:
+        arc = self.arcade_range.sample_hud_state()
+        is_auto = arc["mode"] == MODE_AUTO
+        running = bool(arc["auto_running"])
+        count = int(arc["target_count"])
+
+        if hasattr(self, "rb_arc_auto"):
+            self.rb_arc_auto.blockSignals(True)
+            self.rb_arc_manual.blockSignals(True)
+            self.rb_arc_auto.setChecked(is_auto)
+            self.rb_arc_manual.setChecked(not is_auto)
+            self.rb_arc_auto.blockSignals(False)
+            self.rb_arc_manual.blockSignals(False)
+        if hasattr(self, "cmb_hud_mode"):
+            idx = self.cmb_hud_mode.findData(arc["mode"])
+            if idx >= 0 and self.cmb_hud_mode.currentIndex() != idx:
+                self.cmb_hud_mode.blockSignals(True)
+                self.cmb_hud_mode.setCurrentIndex(idx)
+                self.cmb_hud_mode.blockSignals(False)
+        for spn_name in ("spn_arc_targets", "spn_hud_targets"):
+            spn = getattr(self, spn_name, None)
+            if spn is not None and spn.value() != count:
+                spn.blockSignals(True)
+                spn.setValue(count)
+                spn.blockSignals(False)
+        btn_txt = "Otomatik Durdur" if running else "Otomatik Başlat"
+        for btn_name in ("btn_arc_auto", "btn_hud_auto"):
+            btn = getattr(self, btn_name, None)
+            if btn is not None:
+                btn.setText(btn_txt)
+        if hasattr(self, "lbl_arc_status"):
+            self.lbl_arc_status.setText(
+                f"DURUM: {arc['status']}  ·  Hedef: {arc['active_targets']}/{count}"
+                f"  ·  Dalga: {arc['wave']}  ·  Havuz FX: {arc['pooled_fx']}"
+            )
+            self.lbl_arc_score.setText(
+                f"SKOR: {arc['score']}  ·  EN YÜKSEK: {arc['high_score']}"
+                f"  ·  KOMBO: x{arc['combo']}  ·  Kamikaze'ye: {arc['hits_until_kamikaze']} isabet"
+            )
 
     def _on_env_preset_changed(self) -> None:
         preset = str(self.cmb_env.currentData() or "day")
@@ -1318,9 +1534,13 @@ img{{width:100%;border-radius:2px}}figcaption{{font-size:11px;color:#9ea6b0;marg
             })
 
     def _vfx_tick(self) -> None:
+        self.arcade_range.tick()
+        arc_state = self.arcade_range.sample_hud_state()
         hud_state = self.vfx_player.sample_hud_state()
         if getattr(self, "cam_hud", None) is not None:
             self.cam_hud.set_vfx_hud(hud_state)
+            self.cam_hud.set_arcade_hud(arc_state)
+        self._sync_arcade_ui()
         if getattr(self, "lbl_vfx_status", None) is not None:
             self.lbl_vfx_status.setText(
                 f"DURUM: {self.vfx_player.phase}  ·  "
@@ -1607,6 +1827,7 @@ img{{width:100%;border-radius:2px}}figcaption{{font-size:11px;color:#9ea6b0;marg
             app.removeEventFilter(self)
         self._teleop_timer.stop()
         self._vfx_timer.stop()
+        self.arcade_range.shutdown()
         self.arrival_ctrl.shutdown()
         self.vfx_player.shutdown()
         super().closeEvent(event)
