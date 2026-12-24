@@ -133,12 +133,16 @@ flowchart LR
 docker compose up --build
 ```
 
-### Mühendislik Modülleri (P0/P1)
+### Mühendislik Modülleri (P0/P1/P2)
 
-- **EKF Durum Kestirici (`src/bones_sim/bones_sim/state_estimator.py`):** 9 boyutlu (`p, v, b_a`) Joseph-formlu Kalman filtresi; IMU, GPS, barometre ve GPS-denied optik akış füzyonu + aykırı değer reddi (`Mahalanobis` kapısı).
+- **Canlı EKF Durum Kestirici (`src/bones_sim/bones_sim/state_estimator.py` + `flight_controller.py`):** 9 boyutlu (`p, v, b_a`) Joseph-formlu Kalman filtresi; IMU, GPS, barometre ve **`GPS-Denied`** optik akış füzyonu + `Mahalanobis` aykırı değer reddi (`SET_GPS_DENIED` komutu & GUI `GPS-Denied Testi` düğmesi).
+- **C++17 `rclcpp` Güvenlik Monitörü (`src/bones_cpp/src/safety_monitor.cpp`):** `/bones/odometry`, `/bones/imu` ve `/bones/scan` dinleyip 10 Hz hızda titreşim RMS, yatay hız, geofence ve Lidar uyarısını `/bones/cpp_safety_monitor` konusuna yayınlar.
+- **Native `gz.transport` Adaptörü (`src/bones_sim/bones_sim/gz_native.py`):** `subprocess` kullanmadan doğrudan `gz-transport15` / `gz-msgs12` üzerinden varlık spawn/remove ve ışıklandırma önayarları (`Gündüz`, `Alacakaranlık`, `Gece`).
+- **Dinamik Hareketli Engel (`patrol_rover`):** `bones_base.sdf` içinde Gazebo `TrajectoryFollower` eklentisiyle avlu kenarında devriye gezen ve 360° Lidar ile algılanan hareketli engel.
+- **Modüler GUI (`desktop_gui.py`, `gui_theme.py`, `gui_widgets.py`, `gui_ros.py`):** Tek dosya ~3200 satırdan ayrılmış okunabilir widget, tema ve ROS 2 köprü modülleri.
 - **`tf2` Dönüşüm Yayıncısı (`src/bones_sim/bones_sim/tf_broadcaster.py`):** `world → odom → base_link → lidar_link / front_camera_link / gimbal_link`.
+- **MCAP Kayıt & Gözlemlenebilirlik:** `./scripts/record_bag.sh` (Foxglove/PlotJuggler uyumlu MCAP bag), `config/foxglove_layout.json` ve `config/plotjuggler_layout.xml`.
 - **Sinematik VFX & Varış Durum Makinesi (`vfx_player.py`, `waypoint_arrival.py`):** Bağımsız zaman çizelgesi, 16 parçalı içi boş şok dalgası halkası, dinamik nokta ışığı, ateş/kıvılcım/duman, kamera sarsıntısı, `.wav` ses efekti, yaklaşma nabzı (`12/6/3 m` veya ayarlanabilir), JSON senaryo oynatıcı ve `vfx_events.jsonl` kaydı.
-- **Gözlemlenebilirlik Profilleri:** `config/foxglove_layout.json` (Foxglove Studio) ve `config/plotjuggler_layout.xml` (PlotJuggler).
 
 ### Testler
 

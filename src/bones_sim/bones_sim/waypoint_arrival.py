@@ -23,6 +23,7 @@ import time
 from typing import Callable, Protocol
 
 from bones_sim import config
+from bones_sim.gz_native import NativeGzClient
 from bones_sim.vfx_player import VfxPlayer
 
 TARGET_MARKER_NAME = "Target_Marker"
@@ -78,42 +79,18 @@ class SceneEntityAdapter(Protocol):
 
 
 class GazeboEntityAdapter:
+    """Native gz.transport entity adapter with automatic CLI fallback."""
+
     def __init__(self, world_name: str = config.WORLD_NAME) -> None:
         self.world_name = world_name
-        self._has_gz = shutil.which("gz") is not None
-
-    def _run(self, service: str, reqtype: str, req: str, timeout_s: float = 3.0) -> bool:
-        if not self._has_gz:
-            return False
-        try:
-            res = subprocess.run(
-                [
-                    "gz", "service", "-s", service,
-                    "--reqtype", reqtype,
-                    "--reptype", "gz.msgs.Boolean",
-                    "--timeout", str(int(timeout_s * 1000)),
-                    "--req", req,
-                ],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                timeout=timeout_s + 1.0,
-            )
-            return res.returncode == 0
-        except Exception:
-            return False
+        self.client = NativeGzClient(world_name=world_name)
 
     def spawn_marker(self, name: str, sdf: str, x: float, y: float, z: float) -> bool:
         self.remove_entity(name)
-        escaped = sdf.replace("\\", "\\\\").replace('"', '\\"')
-        req = (
-            f'sdf: "{escaped}", name: "{name}", '
-            f'pose: {{position: {{x: {x:.3f}, y: {y:.3f}, z: {z:.3f}}}}}'
-        )
-        return self._run(f"/world/{self.world_name}/create", "gz.msgs.EntityFactory", req)
+        return self.client.spawn_sdf(name, sdf, x, y, z)
 
     def remove_entity(self, name: str) -> bool:
-        req = f'name: "{name}", type: MODEL'
-        return self._run(f"/world/{self.world_name}/remove", "gz.msgs.Entity", req)
+        return self.client.remove_model(name)
 
     def respawn_drone(self, x: float, y: float, z: float, yaw: float = 0.45) -> bool:
         self.remove_entity(config.VEHICLE_NAME)
@@ -121,14 +98,7 @@ class GazeboEntityAdapter:
         sdf_path = resolve_bones_sdf_path()
         if sdf_path is None:
             return False
-        qz = math.sin(yaw * 0.5)
-        qw = math.cos(yaw * 0.5)
-        req = (
-            f'sdf_filename: "{sdf_path}", name: "{config.VEHICLE_NAME}", '
-            f'pose: {{position: {{x: {x:.3f}, y: {y:.3f}, z: {z:.3f}}}, '
-            f'orientation: {{x: 0.0, y: 0.0, z: {qz:.5f}, w: {qw:.5f}}}}}'
-        )
-        return self._run(f"/world/{self.world_name}/create", "gz.msgs.EntityFactory", req, timeout_s=4.0)
+        return self.client.spawn_file(config.VEHICLE_NAME, str(sdf_path), x, y, z, yaw=yaw)
 
 
 DEFAULT_PROXIMITY_STAGES_M: tuple[float, float, float] = (12.0, 6.0, 3.0)

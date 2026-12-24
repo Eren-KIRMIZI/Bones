@@ -19,6 +19,7 @@ from std_msgs.msg import Bool, String
 
 from bones_sim import config
 from bones_sim.munitions import MunitionState
+from bones_sim.state_estimator import EkfStateEstimator
 
 
 def _quat_to_euler(qx: float, qy: float, qz: float, qw: float) -> tuple[float, float, float]:
@@ -126,6 +127,10 @@ class BonesFlightController(Node):
         self._last_trail_pos = [0.0, 0.0]
         self._last_step = time.monotonic()
         self._enable_heartbeat = 0.0
+
+        # Live 9-state EKF state estimator (IMU + GPS + Barometer + GPS-denied optical flow)
+        self.ekf = EkfStateEstimator(initial_pos=(0.0, 0.0, config.GROUND_REST_Z))
+        self.gps_denied_sim = False
 
         # Ensure motors start cleanly disabled on boot
         self._set_enable(False)
@@ -356,6 +361,13 @@ class BonesFlightController(Node):
             if pct > config.LOW_BATTERY_RTH_PCT + 5.0:
                 self._low_bat_triggered = False
             self._emit_alert("BİLGİ", f"Batarya simülasyon değeri ayarlandı: %{pct:.0f}")
+        elif action == "SET_GPS_DENIED":
+            enabled = bool(data.get("enabled", not self.gps_denied_sim))
+            self.gps_denied_sim = enabled
+            if enabled:
+                self._emit_alert("UYARI", "GPS-Denied modu aktif — EKF barometre + optik akış ile devam ediyor")
+            else:
+                self._emit_alert("BİLGİ", "GPS sinyali geri geldi — EKF tam füzyon modunda")
         elif action == "GOTO":
             if not self.armed:
                 self.armed = True
@@ -702,6 +714,22 @@ class BonesFlightController(Node):
             self._enable_heartbeat = now
             self._set_enable(self.armed and self.mode != "EMERGENCY_STOP")
 
+        # Live EKF update (rotates body-frame IMU accel to world ENU, subtracts gravity)
+        if self.sim_connected:
+            cr, sr = math.cos(self.rpy[0]), math.sin(self.rpy[0])
+            cp, sp = math.cos(self.rpy[1]), math.sin(self.rpy[1])
+            cy, sy = math.cos(self.rpy[2]), math.sin(self.rpy[2])
+            ax, ay, az = self.imu_acc
+            awx = (cy * cp) * ax + (cy * sp * sr - sy * cr) * ay + (cy * sp * cr + sy * sr) * az
+            awy = (sy * cp) * ax + (sy * sp * sr + cy * cr) * ay + (sy * sp * cr - cy * sr) * az
+            awz = (-sp) * ax + (cp * sr) * ay + (cp * cr) * az - 9.80665
+            self.ekf.predict((awx, awy, awz), dt)
+            self.ekf.update_baro(self.pos[2])
+            if not self.gps_denied_sim:
+                self.ekf.update_gps((self.pos[0], self.pos[1], self.pos[2]))
+            else:
+                self.ekf.update_optical_flow(self.vel[0], self.vel[1])
+
         if self.munitions.complete_reload(now):
             self._emit_alert("BİLGİ", "Mühimmat yeniden dolduruldu")
 
@@ -962,7 +990,15 @@ class BonesFlightController(Node):
                 "voltage": round(self.battery_v, 2),
                 "current": round(self.battery_a, 1),
             },
-            "gps": self.navsat,
+            "gps": (
+                {"lat": 0.0, "lon": 0.0, "alt": round(abs_alt, 1), "fix": False, "sats": 0}
+                if self.gps_denied_sim
+                else self.navsat
+            ),
+            "ekf": {
+                **self.ekf.snapshot().__dict__,
+                "gps_denied_sim": self.gps_denied_sim,
+            },
             "wind": self.wind,
             "motors_rpm": rpms,
             "flight_seconds": round(self.flight_seconds, 1),

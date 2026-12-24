@@ -77,6 +77,12 @@ def generate_launch_description() -> LaunchDescription:
             output="screen",
         ),
         Node(
+            package="bones_cpp",
+            executable="safety_monitor",
+            name="bones_cpp_safety_monitor",
+            output="screen",
+        ),
+        Node(
             package="bones_sim",
             executable="desktop_gui",
             name="bones_desktop_gui",

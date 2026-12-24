@@ -666,6 +666,44 @@ def build_world() -> Path:
     <include><name>soldier_03</name><uri>model://ArmoredSoldier</uri><pose>10.5 -3.5 0.0 0 0 2.65</pose></include>
     <include><name>soldier_04</name><uri>model://ArmoredSoldier</uri><pose>-4.8 -8.5 0.0 0 0 1.20</pose></include>
 
+    <!-- Dynamic moving courtyard patrol obstacle (detectable by 360 deg Lidar) -->
+    <model name="patrol_rover">
+      <pose>-1.5 -12.5 0.55 0 0 0</pose>
+      <link name="chassis">
+        <inertial>
+          <mass>35.0</mass>
+          <inertia><ixx>4.2</ixx><iyy>6.0</iyy><izz>7.5</izz><ixy>0</ixy><ixz>0</ixz><iyz>0</iyz></inertia>
+        </inertial>
+        <collision name="col">
+          <geometry><box><size>1.6 1.1 0.9</size></box></geometry>
+        </collision>
+        <visual name="body">
+          <geometry><box><size>1.6 1.1 0.72</size></box></geometry>
+          <material><ambient>0.22 0.24 0.27 1</ambient><diffuse>0.34 0.37 0.42 1</diffuse><specular>0.35 0.35 0.38 1</specular></material>
+        </visual>
+        <visual name="beacon">
+          <pose>0 0 0.52 0 0 0</pose>
+          <geometry><cylinder><radius>0.18</radius><length>0.32</length></cylinder></geometry>
+          <material><ambient>0.95 0.62 0.12 1</ambient><diffuse>0.98 0.66 0.16 1</diffuse><emissive>0.75 0.46 0.08 1</emissive></material>
+        </visual>
+      </link>
+      <plugin filename="gz-sim-trajectory-follower-system" name="gz::sim::systems::TrajectoryFollower">
+        <link_name>chassis</link_name>
+        <loop>true</loop>
+        <force>220</force>
+        <torque>120</torque>
+        <range_tolerance>0.65</range_tolerance>
+        <bearing_tolerance>0.35</bearing_tolerance>
+        <zero_ang_vel_tolerance>0.1</zero_ang_vel_tolerance>
+        <waypoints>
+          <waypoint>6.5 -12.5</waypoint>
+          <waypoint>6.5 -15.0</waypoint>
+          <waypoint>-1.5 -15.0</waypoint>
+          <waypoint>-1.5 -12.5</waypoint>
+        </waypoints>
+      </plugin>
+    </model>
+
 {cams}
   </world>
 </sdf>

@@ -1,0 +1,18 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>bones_cpp</name>
+  <version>1.0.0</version>
+  <description>Real-time C++ (rclcpp) kinematics, IMU vibration, and Lidar safety monitor for Bones UAV</description>
+  <maintainer email="dev@bones-systems.local">Bones Systems</maintainer>
+  <license>Proprietary</license>
+
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <depend>rclcpp</depend>
+  <depend>nav_msgs</depend>
+  <depend>sensor_msgs</depend>
+  <depend>std_msgs</depend>
+
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>

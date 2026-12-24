@@ -34,6 +34,7 @@ import wave
 import numpy as np
 
 from bones_sim import config
+from bones_sim.gz_native import NativeGzClient
 
 DEFAULT_LOG_PATH = Path.home() / ".local" / "share" / "bones" / "vfx_events.jsonl"
 DEFAULT_SFX_PATH = Path.home() / ".local" / "share" / "bones" / "sfx" / "vfx_event.wav"
@@ -233,59 +234,34 @@ class VfxBackend(Protocol):
 
 
 class GazeboVfxBackend:
-    """OGRE 1-safe Gazebo Sim 10 scene adapter using gz service commands."""
+    """OGRE 1-safe Gazebo Sim 10 scene adapter using native gz.transport (subprocess fallback)."""
 
     def __init__(self, world_name: str = config.WORLD_NAME) -> None:
         self.world_name = world_name
-        self._has_gz = shutil.which("gz") is not None
-
-    def _run_service(self, service: str, reqtype: str, req: str, timeout_s: float = 2.5) -> bool:
-        if not self._has_gz:
-            return False
-        try:
-            res = subprocess.run(
-                [
-                    "gz", "service", "-s", service,
-                    "--reqtype", reqtype,
-                    "--reptype", "gz.msgs.Boolean",
-                    "--timeout", str(int(timeout_s * 1000)),
-                    "--req", req,
-                ],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                timeout=timeout_s + 1.0,
-            )
-            return res.returncode == 0
-        except Exception:
-            return False
+        self.client = NativeGzClient(world_name=world_name)
 
     def spawn(self, name: str, sdf: str, x: float, y: float, z: float) -> bool:
-        escaped = sdf.replace("\\", "\\\\").replace('"', '\\"')
-        req = (
-            f'sdf: "{escaped}", name: "{name}", '
-            f'pose: {{position: {{x: {x:.3f}, y: {y:.3f}, z: {z:.3f}}}}}'
-        )
-        return self._run_service(f"/world/{self.world_name}/create", "gz.msgs.EntityFactory", req)
+        return self.client.spawn_sdf(name, sdf, x, y, z)
 
     def remove(self, name: str) -> bool:
-        req = f'name: "{name}", type: MODEL'
-        return self._run_service(f"/world/{self.world_name}/remove", "gz.msgs.Entity", req)
+        return self.client.remove_model(name)
 
     def set_hero_light(self, diffuse: tuple[float, float, float, float],
                        specular: tuple[float, float, float, float],
                        rng: float) -> bool:
-        dr, dg, db, da = diffuse
-        sr, sg, sb, sa = specular
-        req = (
-            f'name: "{_HERO_KEY_BASE["name"]}", type: POINT, '
-            f'diffuse: {{r: {dr:.3f}, g: {dg:.3f}, b: {db:.3f}, a: {da:.3f}}}, '
-            f'specular: {{r: {sr:.3f}, g: {sg:.3f}, b: {sb:.3f}, a: {sa:.3f}}}, '
-            f'range: {rng:.2f}, '
-            f'attenuation_constant: {_HERO_KEY_BASE["constant"]}, '
-            f'attenuation_linear: {_HERO_KEY_BASE["linear"]}, '
-            f'attenuation_quadratic: {_HERO_KEY_BASE["quadratic"]}'
+        return self.client.set_light(
+            _HERO_KEY_BASE["name"],
+            diffuse,
+            specular,
+            rng=rng,
+            light_type="POINT",
+            constant=_HERO_KEY_BASE["constant"],
+            linear=_HERO_KEY_BASE["linear"],
+            quadratic=_HERO_KEY_BASE["quadratic"],
         )
-        return self._run_service(f"/world/{self.world_name}/light_config", "gz.msgs.Light", req)
+
+    def apply_env_preset(self, preset: str) -> bool:
+        return self.client.apply_env_preset(preset)
 
 
 def _play_sfx_async(wav_path: Path) -> None:
