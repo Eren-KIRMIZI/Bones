@@ -32,6 +32,9 @@ WAYPOINTS: dict[str, dict] = {
 # standoff at (15.0, 2.5) for visual observation.
 OBS_01_POSITION = (18.5, 2.5)
 
+# Default kamikaze attack target (world x, y, z AGL) — OBS-01 optical checkpoint
+KAMIKAZE_DEFAULT_TARGET = (18.5, 2.5, 2.5)
+
 # Static map footprint metadata for desktop aerial minimap (metres, exact match to assets/ui/citadel_map.png)
 BASE_MAP_FEATURES = {
     "bounds": {"xmin": -44, "xmax": 44, "ymin": -44, "ymax": 44},

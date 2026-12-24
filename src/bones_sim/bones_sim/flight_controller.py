@@ -16,6 +16,7 @@ from sensor_msgs.msg import Imu, JointState, LaserScan, NavSatFix
 from std_msgs.msg import Bool, String
 
 from bones_sim import config
+from bones_sim.munitions import MunitionState
 
 
 def _quat_to_euler(qx: float, qy: float, qz: float, qw: float) -> tuple[float, float, float]:
@@ -107,6 +108,7 @@ class BonesFlightController(Node):
 
         # Mission snapshot echoed into telemetry
         self.mission_info: dict = {"status": "IDLE", "phase": "STANDBY", "waypoints": []}
+        self.munitions = MunitionState()
         # Safe visual marking / observation beacon state (LED + translucent ring only)
         self.mark_seq = 0
         self.mark_target: tuple[float, float, float] | None = None
@@ -250,6 +252,33 @@ class BonesFlightController(Node):
         elif self.mode == "MANUAL" and abs(vz) >= 0.02:
             self.manual_hold_z = self.pos[2]
 
+    def _forward_fire_point(self, distance: float = 12.0) -> tuple[float, float, float]:
+        yaw = self.rpy[2]
+        return (
+            self.pos[0] + math.cos(yaw) * distance,
+            self.pos[1] + math.sin(yaw) * distance,
+            self.pos[2],
+        )
+
+    def _target_from_payload(
+        self,
+        data: dict,
+        fallback: tuple[float, float, float] | None = None,
+    ) -> tuple[float, float, float] | None:
+        """Build a world-frame target from GUI/mission JSON (z is AGL)."""
+        if data.get("x") is None and data.get("y") is None and data.get("z") is None:
+            return fallback
+        try:
+            x = float(data.get("x", self.pos[0]))
+            y = float(data.get("y", self.pos[1]))
+            z_agl = float(data.get("z", max(1.5, self.pos[2] - config.PAD_TOP_Z)))
+        except (TypeError, ValueError):
+            return None
+        x = max(-config.GEOFENCE_XY, min(config.GEOFENCE_XY, x))
+        y = max(-config.GEOFENCE_XY, min(config.GEOFENCE_XY, y))
+        z = config.PAD_TOP_Z + max(1.5, min(config.MAX_ALT, z_agl))
+        return (x, y, z)
+
     def _on_cmd(self, msg: String) -> None:
         try:
             data = json.loads(msg.data)
@@ -362,6 +391,80 @@ class BonesFlightController(Node):
             self.mark_target = None
             self.mark_until = 0.0
             self._emit_alert("BİLGİ", "Görsel işaret temizlendi")
+        elif action == "FIRE":
+            if self.mode == "EMERGENCY_STOP":
+                self._emit_alert("UYARI", "ACİL durdurma altında mühimmat atılamaz")
+                return
+            target = self._target_from_payload(data, self._forward_fire_point())
+            if target is None:
+                self._emit_alert("UYARI", "Ateş hedefi geçersiz")
+                return
+            now = time.monotonic()
+            if not self.munitions.fire(now, target):
+                if self.munitions.ammo <= 0:
+                    self._emit_alert("HATA", "Mühimmat bitti — DOLDUR ile tamir et")
+                elif self.munitions.reload_until > now:
+                    self._emit_alert("BİLGİ", "Mühimmat dolum devam ediyor")
+                else:
+                    self._emit_alert("BİLGİ", "Mühimmat cooldown — birkaç saniye bekleyin")
+                return
+            self._emit_alert("BİLGİ", f"KURŞUN SIKMA — atıldı · kalan {self.munitions.ammo}")
+        elif action == "RELOAD":
+            now = time.monotonic()
+            if self.munitions.begin_reload(now):
+                self._emit_alert("BİLGİ", "Mühimmat doluyor...")
+            else:
+                self._emit_alert("BİLGİ", "Mühimmat zaten dolu veya dolum sürüyor")
+        elif action == "KAMIKAZE":
+            if self.mode in ("EMERGENCY_STOP", "DETONATED"):
+                self._emit_alert("UYARI", "Bu modda KAMIKAZE çalıştırılamaz")
+                return
+            if self.battery_pct < 20.0:
+                self._emit_alert("HATA", "KAMIKAZE iptal: kritik batarya (<%20)")
+                return
+            if data.get("x") is None and data.get("y") is None and data.get("z") is None:
+                tx, ty, tz_agl = config.KAMIKAZE_DEFAULT_TARGET
+                tz = config.PAD_TOP_Z + tz_agl
+            else:
+                target = self._target_from_payload(data)
+                if target is None:
+                    self._emit_alert("UYARI", "KAMIKAZE hedefi geçersiz")
+                    return
+                tx, ty, tz = target
+                tz_agl = tz - config.PAD_TOP_Z
+            target_world = (tx, ty, tz)
+            now = time.monotonic()
+            if not self.armed:
+                self.armed = True
+                self._set_enable(True)
+            self.goto_target = target_world
+            if not self.munitions.start_kamikaze(now, target_world):
+                self._emit_alert("UYARI", "KAMIKAZE hedefi geçersiz")
+                return
+            self.mode = "KAMIKAZE"
+            self._emit_alert("KRİTİK", f"KAMIKAZE devrede → hedef ({tx:.1f}, {ty:.1f}) · patlayacak")
+        elif action == "CANCEL_KAMIKAZE":
+            now = time.monotonic()
+            if self.munitions.cancel_kamikaze(now):
+                self.goto_target = None
+                if self.armed:
+                    self.mode = "HOVERING"
+                    self.manual_hold_z = self.pos[2]
+                else:
+                    self.mode = "DISARMED"
+                    self._set_enable(False)
+                self._emit_alert("BİLGİ", "KAMIKAZE iptal edildi — askıda bekliyor")
+
+    def _detonate_kamikaze(self) -> None:
+        target = self.munitions.kamikaze_target or (self.pos[0], self.pos[1], self.pos[2])
+        self.munitions.detonate(time.monotonic())
+        self.armed = False
+        self.mode = "DETONATED"
+        self.goto_target = None
+        self.manual_hold_z = None
+        self._publish_zero()
+        self._set_enable(False)
+        self._emit_alert("KRİTİK", f"KAMIKAZE PATLATTI → ({target[0]:.1f}, {target[1]:.1f})")
 
     def _set_enable(self, enabled: bool) -> None:
         m = Bool()
@@ -523,6 +626,9 @@ class BonesFlightController(Node):
         dt = min(0.2, max(0.001, now - self._last_step))
         self._last_step = now
 
+        if self.munitions.complete_reload(now):
+            self._emit_alert("BİLGİ", "Mühimmat yeniden dolduruldu")
+
         if self.sim_connected and (now - self.last_odom_time) > 2.5:
             self.sim_connected = False
 
@@ -590,6 +696,29 @@ class BonesFlightController(Node):
         if self.mode == "ARMED":
             self.avoidance_active = False
             self._publish_zero()
+            return
+
+        if self.mode == "KAMIKAZE" and self.goto_target is not None:
+            if self.munitions.kamikaze_due(
+                self.pos, self.goto_target, now, timeout=20.0, radius=1.0, altitude=1.2
+            ):
+                self._detonate_kamikaze()
+                return
+            gx, gy, gz, gyaw = self.goto_target
+            dx, dy = gx - self.pos[0], gy - self.pos[1]
+            wx = _clamp(dx * 0.95 - 0.18 * self.vel[0], -3.2, 3.2)
+            wy = _clamp(dy * 0.95 - 0.18 * self.vel[1], -3.2, 3.2)
+            tx, ty = self._world_to_body_xy(wx, wy)
+            tz = self._alt_pid(gz, dt, vmax=1.6)
+            if math.hypot(dx, dy) > 1.0:
+                desired_yaw = math.atan2(dy, dx)
+                tw = _clamp(_wrap_angle(desired_yaw - self.rpy[2]) * 1.15 - 0.18 * self.ang_vel[2], -0.85, 0.85)
+            elif gyaw is not None:
+                tw = _clamp(_wrap_angle(gyaw - self.rpy[2]) * 1.05 - 0.18 * self.ang_vel[2], -0.65, 0.65)
+            else:
+                tw = 0.0
+            cmd = self._slew_cmd(tx, ty, tz, tw, dt)
+            self.cmd_vel_pub.publish(cmd)
             return
 
         if self.mode == "PAUSED":
@@ -767,6 +896,7 @@ class BonesFlightController(Node):
                 "active": time.monotonic() < self.mark_until,
                 "target": list(self.mark_target) if self.mark_target else None,
             },
+            "munitions": self.munitions.status_dict(time.monotonic()),
             "mission": self.mission_info,
         }
         msg = String()
