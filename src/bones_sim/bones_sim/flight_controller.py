@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import math
+import subprocess
+import threading
 import time
 from collections import deque
 
@@ -409,6 +411,9 @@ class BonesFlightController(Node):
                     self._emit_alert("BİLGİ", "Mühimmat cooldown — birkaç saniye bekleyin")
                 return
             self._emit_alert("BİLGİ", f"KURŞUN SIKMA — atıldı · kalan {self.munitions.ammo}")
+            tracer_name = f"tracer_{self.munitions.shot_seq}"
+            tracer_sdf = '<sdf version="1.11"><model name="tracer"><static>true</static><link name="l"><visual name="v"><geometry><cylinder><radius>0.06</radius><length>0.4</length></cylinder></geometry><material><ambient>1 1 0 1</ambient><diffuse>1 1 0 1</diffuse><emissive>1 1 0 1</emissive></material></visual></link></model></sdf>'
+            threading.Thread(target=self._spawn_tracer_async, args=(tracer_name, tracer_sdf, target), daemon=True).start()
         elif action == "RELOAD":
             now = time.monotonic()
             if self.munitions.begin_reload(now):
@@ -465,6 +470,69 @@ class BonesFlightController(Node):
         self._publish_zero()
         self._set_enable(False)
         self._emit_alert("KRİTİK", f"KAMIKAZE PATLATTI → ({target[0]:.1f}, {target[1]:.1f})")
+        # Spawn explosion effect + respawn drone at home (async)
+        threading.Thread(target=self._detonate_async, args=(target,), daemon=True).start()
+
+    def _detonate_async(self, target: tuple) -> None:
+        # Explosion effect (red sphere growing) at detonation point
+        exp_name = "explosion_fx"
+        exp_sdf = '<sdf version="1.11"><model name="explosion"><static>true</static><link name="l"><visual name="v"><geometry><sphere><radius>1.5</radius></sphere></geometry><material><ambient>1 0.3 0 0.7</ambient><diffuse>1 0.3 0 0.7</diffuse><emissive>1 0.5 0 1</emissive></material></visual></link></model></sdf>'
+        self._gz_spawn(exp_name, exp_sdf, target[0], target[1], target[2])
+        time.sleep(2.0)
+        self._gz_remove(exp_name)
+        # Respawn drone at home (PAD-01)
+        self._gz_remove("Bones")
+        time.sleep(0.5)
+        try:
+            subprocess.run(
+                ["gz", "service", "-s", "/world/bones_base/create",
+                 "--reqtype", "gz.msgs.EntityFactory",
+                 "--reptype", "gz.msgs.Boolean",
+                 "--timeout", "3000",
+                 "--req", 'sdf_filename: "models/Bones/bones.sdf", name: "Bones", pose: {position: {x: 0.0, y: 0.0, z: 0.36}}'],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=4,
+            )
+        except Exception:
+            pass
+        # Reset flight controller state to home
+        self.pos = [0.0, 0.0, config.GROUND_REST_Z]
+        self.vel = [0.0, 0.0, 0.0]
+        self.armed = False
+        self.mode = "DISARMED"
+
+    def _gz_spawn(self, name: str, sdf: str, x: float, y: float, z: float) -> None:
+        """Spawn a Gazebo Sim entity (best-effort, non-blocking)."""
+        try:
+            req = f'sdf: "{sdf}", name: "{name}", pose: {{position: {{x: {x}, y: {y}, z: {z}}}}}'
+            subprocess.run(
+                ["gz", "service", "-s", "/world/bones_base/create",
+                 "--reqtype", "gz.msgs.EntityFactory",
+                 "--reptype", "gz.msgs.Boolean",
+                 "--timeout", "2000",
+                 "--req", req],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3,
+            )
+        except Exception:
+            pass
+
+    def _gz_remove(self, name: str) -> None:
+        """Remove a Gazebo Sim entity (best-effort, non-blocking)."""
+        try:
+            subprocess.run(
+                ["gz", "service", "-s", "/world/bones_base/remove",
+                 "--reqtype", "gz.msgs.Entity",
+                 "--reptype", "gz.msgs.Boolean",
+                 "--timeout", "2000",
+                 "--req", f'name: "{name}"'],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3,
+            )
+        except Exception:
+            pass
+
+    def _spawn_tracer_async(self, name: str, sdf: str, target: tuple) -> None:
+        self._gz_spawn(name, sdf, target[0], target[1], target[2])
+        time.sleep(0.5)
+        self._gz_remove(name)
 
     def _set_enable(self, enabled: bool) -> None:
         m = Bool()
