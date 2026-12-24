@@ -16,6 +16,7 @@ from nav_msgs.msg import Odometry
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import Imu, JointState, LaserScan, NavSatFix
 from std_msgs.msg import Bool, String
+from visualization_msgs.msg import Marker
 
 from bones_sim import config
 from bones_sim.munitions import MunitionState
@@ -125,6 +126,7 @@ class BonesFlightController(Node):
         self.trail: deque[list[float]] = deque(maxlen=240)
         self._last_trail_pos = [0.0, 0.0]
         self._last_step = time.monotonic()
+        self._enable_heartbeat = 0.0
 
         # Ensure motors start cleanly disabled on boot
         self._set_enable(False)
@@ -693,6 +695,13 @@ class BonesFlightController(Node):
         now = time.monotonic()
         dt = min(0.2, max(0.001, now - self._last_step))
         self._last_step = now
+
+        # Re-assert the Gazebo motor-enable latch periodically. A one-shot publish on
+        # ARM / Space can be lost during Gazebo/DDS startup, leaving the GCS showing
+        # ARMED while MulticopterVelocityControl stays disabled (WASD has no effect).
+        if (now - self._enable_heartbeat) >= 0.25:
+            self._enable_heartbeat = now
+            self._set_enable(self.armed and self.mode != "EMERGENCY_STOP")
 
         if self.munitions.complete_reload(now):
             self._emit_alert("BİLGİ", "Mühimmat yeniden dolduruldu")

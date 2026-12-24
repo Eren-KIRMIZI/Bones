@@ -10,6 +10,7 @@ Detects non-combat visual references in Citadel Valley:
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 import cv2
@@ -24,10 +25,17 @@ class Detection:
     w: int
     h: int
     conf: float
+    track_id: int = -1
+    depth_m: float = 0.0
 
     @property
     def center_px(self) -> tuple[float, float]:
         return (self.x + self.w * 0.5, self.y + self.h * 0.5)
+
+    @property
+    def center_norm(self) -> tuple[float, float]:
+        # Normalized center (-1..1) placeholder; filled by caller with frame size
+        return (0.0, 0.0)
 
 
 def detect_landmarks(rgb: np.ndarray) -> list[Detection]:
@@ -67,7 +75,7 @@ def detect_landmarks(rgb: np.ndarray) -> list[Detection]:
         fill_ratio = area / max(1.0, float(bw * bh))
         if roi_teal >= 0.03 and roi_white >= 0.08:
             conf = min(0.99, 0.45 + 0.30 * min(1.0, roi_teal * 4.0) + 0.24 * fill_ratio)
-            cand = Detection("OBS-01", x, y, bw, bh, conf)
+            cand = Detection("OBS-01", x, y, bw, bh, conf, depth_m=estimate_depth("OBS-01", bw))
             if best_obs is None or cand.conf > best_obs.conf:
                 best_obs = cand
 
@@ -115,7 +123,7 @@ def detect_landmarks(rgb: np.ndarray) -> list[Detection]:
         if roi_olive >= 0.06 and roi_dark >= 0.05:
             # Check vertical presence of red patch (shoulders/back/wrist)
             conf = min(0.97, 0.56 + 0.22 * min(1.0, roi_olive * 3.2) + 0.19 * min(1.0, roi_dark * 3.5))
-            results.append(Detection("DÜŞMAN", bx, by, bw2, bh2, conf))
+            results.append(Detection("DÜŞMAN", bx, by, bw2, bh2, conf, depth_m=estimate_depth("DÜŞMAN", bw2)))
             soldier_boxes.append((bx, by, bx + bw2, by + bh2))
             if len(soldier_boxes) >= 4:
                 break
@@ -137,7 +145,7 @@ def detect_landmarks(rgb: np.ndarray) -> list[Detection]:
         fill = area / max(1.0, float(bw * bh))
         if 0.16 <= fill <= 0.88:
             conf = min(0.94, 0.48 + 0.32 * min(1.0, fill * 1.35))
-            results.append(Detection("PAD-H", x, y, bw, bh, conf))
+            results.append(Detection("PAD-H", x, y, bw, bh, conf, depth_m=estimate_depth("PAD-H", bw)))
             if len([d for d in results if d.label == "PAD-H"]) >= 2:
                 break
 
@@ -155,12 +163,87 @@ def detect_landmarks(rgb: np.ndarray) -> list[Detection]:
             circ = 4.0 * np.pi * area / (perim * perim)
             if circ >= 0.45:
                 conf = min(0.92, 0.42 + 0.45 * min(1.0, circ))
-                results.append(Detection("MARK", x, y, bw, bh, conf))
+                results.append(Detection("MARK", x, y, bw, bh, conf, depth_m=estimate_depth("MARK", bw)))
                 if len([d for d in results if d.label == "MARK"]) >= 2:
                     break
 
     results.sort(key=lambda d: (0 if d.label == "DÜŞMAN" else 1, -d.conf))
     return results
+
+
+# Approximate real-world widths (metres) for monocular depth estimation.
+# depth = (KNOWN_WIDTH_M * FOCAL_PX) / bbox_width_px
+KNOWN_WIDTH_M: dict[str, float] = {
+    "DÜŞMAN": 0.55,
+    "OBS-01": 1.6,
+    "PAD-H": 5.0,
+    "MARK": 1.0,
+}
+
+# Default focal length in pixels for the 480x270 FPV frame (approx).
+DEFAULT_FOCAL_PX = 320.0
+
+
+def estimate_depth(label: str, bbox_w_px: int, focal_px: float = DEFAULT_FOCAL_PX) -> float:
+    """Monocular depth from bounding-box width (skywarden pinhole model)."""
+    w = max(1.0, float(bbox_w_px))
+    known = KNOWN_WIDTH_M.get(label, 1.0)
+    return (known * focal_px) / w
+
+
+class CentroidTracker:
+    """Simple multi-object tracker with persistent track IDs (BotSORT-lite).
+
+    Associates detections to existing tracks by nearest centroid within a
+    distance threshold; unmatched detections spawn new tracks.
+    """
+
+    def __init__(self, max_distance: float = 60.0, max_lost: int = 8) -> None:
+        self.max_distance = max_distance
+        self.max_lost = max_lost
+        self._next_id = 1
+        self._tracks: dict[int, tuple[float, float, int]] = {}  # id -> (cx, cy, lost)
+
+    def update(self, detections: list[Detection]) -> list[Detection]:
+        # Build centroids
+        cands = [(d, (d.x + d.w * 0.5, d.y + d.h * 0.5)) for d in detections]
+        assigned: set[int] = set()
+        result: list[Detection] = []
+
+        # Match each detection to nearest track
+        for d, (cx, cy) in cands:
+            best_id = -1
+            best_dist = self.max_distance
+            for tid, (tx, ty, _lost) in self._tracks.items():
+                dist = math.hypot(cx - tx, cy - ty)
+                if dist < best_dist:
+                    best_dist = dist
+                    best_id = tid
+            if best_id >= 0:
+                # Update track
+                self._tracks[best_id] = (cx, cy, 0)
+                assigned.add(best_id)
+                result.append(Detection(d.label, d.x, d.y, d.w, d.h, d.conf, track_id=best_id, depth_m=d.depth_m))
+            else:
+                # New track
+                tid = self._next_id
+                self._next_id += 1
+                self._tracks[tid] = (cx, cy, 0)
+                result.append(Detection(d.label, d.x, d.y, d.w, d.h, d.conf, track_id=tid, depth_m=d.depth_m))
+
+        # Age unmatched tracks
+        to_remove = []
+        for tid in list(self._tracks.keys()):
+            if tid not in assigned:
+                cx, cy, lost = self._tracks[tid]
+                if lost + 1 >= self.max_lost:
+                    to_remove.append(tid)
+                else:
+                    self._tracks[tid] = (cx, cy, lost + 1)
+        for tid in to_remove:
+            del self._tracks[tid]
+
+        return result
 
 
 def _overlaps_any(x0: int, y0: int, x1: int, y1: int, boxes: list[tuple[int, int, int, int]]) -> bool:

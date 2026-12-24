@@ -458,7 +458,7 @@ class MarkStatusWidget(QWidget):
             cy = 34.0
             lit = self._active and (i == 1 or pulse > 0.35)
             p.setBrush(QColor("#5ad6c8") if lit else QColor("#243134"))
-            p.setPen(QPen(QColor("#75c9c0") if lit else "#425054", 1.0))
+            p.setPen(QPen(QColor("#75c9c0" if lit else "#425054"), 1.0))
             p.drawEllipse(QPointF(cx, cy), 11.0, 11.0)
             if self._active and age < 2.4:
                 a = max(0.0, 1.0 - age / 2.4)
@@ -1115,7 +1115,7 @@ class CameraHudWidget(QWidget):
         self._mark_seq = 0
         self._mark_flash_start = 0.0
         self._mark_flash_until = 0.0
-        self._shot_seq = -1
+        self._shot_seq = 0
         self._shot_flash_start = 0.0
         self._shot_flash_until = 0.0
 
@@ -1337,7 +1337,7 @@ class BonesDesktopWindow(QMainWindow):
         self.active_keys: set[int] = set()
         self.held_btn_vec: tuple[float, float, float, float] | None = None
         self._last_mark_seq = 0
-        self._last_shot_seq = -1
+        self._last_shot_seq = 0
         self._shot_flash_start = 0.0
         self._shot_flash_until = 0.0
         self._last_telem_ts = 0.0
