@@ -31,7 +31,6 @@ WAYPOINTS: dict[str, dict] = {
 # centre sits at (18.5, 2.5). The nav waypoint in WAYPOINTS uses a 3.5 m
 # standoff at (15.0, 2.5) for visual observation.
 OBS_01_POSITION = (18.5, 2.5)
-KAMIKAZE_DEFAULT_TARGET = (18.5, 2.5, 2.5)  # x, y, z AGL
 
 # Static map footprint metadata for desktop aerial minimap (metres, exact match to assets/ui/citadel_map.png)
 BASE_MAP_FEATURES = {

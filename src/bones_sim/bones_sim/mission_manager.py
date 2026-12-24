@@ -196,7 +196,7 @@ class BonesMissionManager(Node):
         if self.status in ("IDLE", "PAUSED", "COMPLETED", "ABORTED"):
             return
 
-        if self.flight_mode in ("EMERGENCY_STOP", "KAMIKAZE", "DETONATED"):
+        if self.flight_mode == "EMERGENCY_STOP":
             self._finish("ABORTED")
             return
 
@@ -229,7 +229,8 @@ class BonesMissionManager(Node):
                     self.status = "MARKING"
                     self.phase_started = now
                     self.marked_points.append({"id": wp["id"], "x": wp["x"], "y": wp["y"], "ts": time.time()})
-                    self._emit_alert("BİLGİ", f"{wp['id']} noktası kaydedildi/işaretlendi")
+                    self._send_fc({"action": "MARK", "x": wp["x"], "y": wp["y"], "z": wp["z"]})
+                    self._emit_alert("BİLGİ", f"{wp['id']} noktası kaydedildi/görsel işaretlendi")
                 else:
                     self._advance_waypoint(now)
 

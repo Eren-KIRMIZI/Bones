@@ -16,7 +16,6 @@ from sensor_msgs.msg import Imu, JointState, LaserScan, NavSatFix
 from std_msgs.msg import Bool, String
 
 from bones_sim import config
-from bones_sim.munitions import DETONATED, MunitionState
 
 
 def _quat_to_euler(qx: float, qy: float, qz: float, qw: float) -> tuple[float, float, float]:
@@ -108,7 +107,10 @@ class BonesFlightController(Node):
 
         # Mission snapshot echoed into telemetry
         self.mission_info: dict = {"status": "IDLE", "phase": "STANDBY", "waypoints": []}
-        self.munitions = MunitionState()
+        # Safe visual marking / observation beacon state (LED + translucent ring only)
+        self.mark_seq = 0
+        self.mark_target: tuple[float, float, float] | None = None
+        self.mark_until = 0.0
         self._disconnected_alerted = False
 
         # Battery model (22.2V 6S 22Ah LiPo industrial pack)
@@ -239,38 +241,14 @@ class BonesFlightController(Node):
             _clamp(msg.angular.z, -config.MAX_YAW_RATE, config.MAX_YAW_RATE),
         )
         self.manual_stamp = time.monotonic()
-        if any(abs(c) > 0.02 for c in self.manual_twist) and self.mode in ("HOVERING", "ARMED", "PAUSED"):
+        if any(abs(c) > 0.02 for c in self.manual_twist) and self.mode in ("HOVERING", "ARMED", "PAUSED", "TAKING_OFF"):
+            # Allow manual translation/yaw to take over seamlessly during climb;
+            # keep climbing toward the commanded takeoff altitude while translating.
+            was_taking_off = self.mode == "TAKING_OFF"
             self.mode = "MANUAL"
-            self.manual_hold_z = self.pos[2]
+            self.manual_hold_z = self.target_alt if was_taking_off else self.pos[2]
         elif self.mode == "MANUAL" and abs(vz) >= 0.02:
             self.manual_hold_z = self.pos[2]
-
-    def _forward_fire_point(self, distance: float = 12.0) -> tuple[float, float, float]:
-        yaw = self.rpy[2]
-        return (
-            self.pos[0] + math.cos(yaw) * distance,
-            self.pos[1] + math.sin(yaw) * distance,
-            self.pos[2],
-        )
-
-    def _target_from_payload(
-        self,
-        data: dict,
-        fallback: tuple[float, float, float] | None = None,
-    ) -> tuple[float, float, float] | None:
-        """Build a world-frame target from GUI/mission JSON (z is AGL)."""
-        if data.get("x") is None and data.get("y") is None and data.get("z") is None:
-            return fallback
-        try:
-            x = float(data.get("x", self.pos[0]))
-            y = float(data.get("y", self.pos[1]))
-            z_agl = float(data.get("z", max(1.5, self.pos[2] - config.PAD_TOP_Z)))
-        except (TypeError, ValueError):
-            return None
-        x = max(-config.GEOFENCE_XY, min(config.GEOFENCE_XY, x))
-        y = max(-config.GEOFENCE_XY, min(config.GEOFENCE_XY, y))
-        z = config.PAD_TOP_Z + max(1.5, min(config.MAX_ALT, z_agl))
-        return (x, y, z)
 
     def _on_cmd(self, msg: String) -> None:
         try:
@@ -316,7 +294,7 @@ class BonesFlightController(Node):
         elif action == "RTH":
             if not self.armed:
                 return
-            self.goto_target = (config.HOME_POS[0], config.HOME_POS[1], max(self.pos[2], config.PAD_TOP_Z + 4.0), 0.40)
+            self.goto_target = (config.HOME_POS[0], config.HOME_POS[1], config.PAD_TOP_Z + 4.0, 0.40)
             self.mode = "RTH"
             self._emit_alert("BİLGİ", "Eve dönüş (PAD-01) aktif")
         elif action == "PAUSE":
@@ -337,9 +315,9 @@ class BonesFlightController(Node):
             self._set_enable(False)
             self._emit_alert("KRİTİK", "ACİL DURDURMA — itki kesildi")
         elif action == "RESET_FAULT":
-            if self.mode in ("EMERGENCY_STOP", DETONATED):
+            if self.mode == "EMERGENCY_STOP":
                 self.mode = "DISARMED"
-                self._emit_alert("BİLGİ", "Acil/detonasyon durumu sıfırlandı")
+                self._emit_alert("BİLGİ", "Acil durdurma durumu sıfırlandı")
         elif action == "SET_BATTERY":
             pct = _clamp(float(data.get("pct", self.battery_pct)), 0.0, 100.0)
             self.battery_pct = pct
@@ -365,80 +343,25 @@ class BonesFlightController(Node):
             new_mode = str(data.get("mode", "")).upper()
             if new_mode:
                 self.mode = new_mode
-        elif action == "FIRE":
-            if self.mode == "EMERGENCY_STOP":
-                self._emit_alert("UYARI", "ACİL durdurma altında mühimmat atılamaz")
+        elif action in ("MARK", "TEST_EFFECT"):
+            # Safe visual marking beacon: LED pulse + translucent observation ring on GCS.
+            # No projectile, impact or destruction — purely a navigation/observation cue.
+            try:
+                tx = _clamp(float(data.get("x", self.pos[0])), -config.GEOFENCE_XY, config.GEOFENCE_XY)
+                ty = _clamp(float(data.get("y", self.pos[1])), -config.GEOFENCE_XY, config.GEOFENCE_XY)
+                tz = config.PAD_TOP_Z + _clamp(float(data.get("z", 0.0)), 0.0, config.MAX_ALT)
+            except (TypeError, ValueError):
+                self._emit_alert("UYARI", "İşaret koordinatı geçersiz")
                 return
-            target = self._target_from_payload(data, self._forward_fire_point())
-            if target is None:
-                self._emit_alert("UYARI", "Ateş hedefi geçersiz")
-                return
-            now = time.monotonic()
-            if not self.munitions.fire(now, target):
-                if self.munitions.ammo <= 0:
-                    self._emit_alert("HATA", "Mühimmat bitti — DOLDUR ile tamir et")
-                elif self.munitions.reload_until > now:
-                    self._emit_alert("BİLGİ", "Mühimmat dolum devam ediyor")
-                else:
-                    self._emit_alert("BİLGİ", "Mühimmat cooldown — birkaç saniye bekleyin")
-                return
-            self._emit_alert("BİLGİ", f"KURŞUN SIKMA — atıldı · kalan {self.munitions.ammo}")
-        elif action == "RELOAD":
-            now = time.monotonic()
-            if self.munitions.begin_reload(now):
-                self._emit_alert("BİLGİ", "Mühimmat doluyor...")
-            else:
-                self._emit_alert("BİLGİ", "Mühimmat zaten dolu veya dolum sürüyor")
-        elif action == "KAMIKAZE":
-            if self.mode in ("EMERGENCY_STOP", "DETONATED"):
-                self._emit_alert("UYARI", "Bu modda KAMIKAZE çalıştırılamaz")
-                return
-            if self.battery_pct < 20.0:
-                self._emit_alert("HATA", "KAMIKAZE iptal: kritik batarya (<%20)")
-                return
-            if data.get("x") is None and data.get("y") is None and data.get("z") is None:
-                tx, ty, tz_agl = config.KAMIKAZE_DEFAULT_TARGET
-                tz = config.PAD_TOP_Z + tz_agl
-            else:
-                target = self._target_from_payload(data)
-                if target is None:
-                    self._emit_alert("UYARI", "KAMIKAZE hedefi geçersiz")
-                    return
-                tx, ty, tz = target
-                tz_agl = tz - config.PAD_TOP_Z
-            target_world = (tx, ty, tz)
-            now = time.monotonic()
-            if not self.armed:
-                self.armed = True
-                self._set_enable(True)
-            self.goto_target = target_world
-            if not self.munitions.start_kamikaze(now, target_world):
-                self._emit_alert("UYARI", "KAMIKAZE hedefi geçersiz")
-                return
-            self.mode = "KAMIKAZE"
-            self._emit_alert("KRİTİK", f"KAMIKAZE devrede → hedef ({tx:.1f}, {ty:.1f}) · patlayacak")
-        elif action == "CANCEL_KAMIKAZE":
-            now = time.monotonic()
-            if self.munitions.cancel_kamikaze(now):
-                self.goto_target = None
-                if self.armed:
-                    self.mode = "HOVERING"
-                    self.manual_hold_z = self.pos[2]
-                else:
-                    self.mode = "DISARMED"
-                    self._set_enable(False)
-                self._emit_alert("BİLGİ", "KAMIKAZE iptal edildi — askıda bekliyor")
-
-    def _detonate_kamikaze(self) -> None:
-        target = self.munitions.kamikaze_target or (self.pos[0], self.pos[1], self.pos[2])
-        self.munitions.detonate(time.monotonic())
-        self.armed = False
-        self.mode = "DETONATED"
-        self.goto_target = None
-        self.manual_hold_z = None
-        self._publish_zero()
-        self._set_enable(False)
-        self._emit_alert("KRİTİK", f"KAMIKAZE PATLATTI → ({target[0]:.1f}, {target[1]:.1f})")
+            self.mark_target = (round(tx, 2), round(ty, 2), round(tz, 2))
+            self.mark_seq += 1
+            self.mark_until = time.monotonic() + 2.4
+            label = "Efekt testi" if action == "TEST_EFFECT" else "Görsel işaretleme"
+            self._emit_alert("BİLGİ", f"{label} aktif → ({tx:.1f}, {ty:.1f})")
+        elif action == "CLEAR_MARK":
+            self.mark_target = None
+            self.mark_until = 0.0
+            self._emit_alert("BİLGİ", "Görsel işaret temizlendi")
 
     def _set_enable(self, enabled: bool) -> None:
         m = Bool()
@@ -511,8 +434,10 @@ class BonesFlightController(Node):
                 best_name, best_d, best_nx, best_ny = "GÜVENLİ SINIR", gd, 0.0, 1.0
 
         # Fuse live 360° Lidar obstacle rays (catches unmapped & dynamic obstacles!)
+        # Gate by height so ground/pad return clutter cannot create a false obstacle
+        # push during takeoff, climb and low-altitude hover.
         agl = pz - config.GROUND_REST_Z
-        if agl > 0.65 and (time.monotonic() - self.lidar_stamp) < 1.5:
+        if agl > 2.2 and (time.monotonic() - self.lidar_stamp) < 1.5:
             if 0.85 <= self.lidar_min_dist < best_d:
                 lnx, lny = self.lidar_nearest_normal
                 if math.hypot(lnx, lny) > 0.5:
@@ -571,17 +496,16 @@ class BonesFlightController(Node):
     def _alt_pid(self, target_z: float, dt: float, vmax: float = 1.6) -> float:
         """Stable PID altitude controller with anti-windup and velocity damping."""
         err = target_z - self.pos[2]
-        if abs(err) < 1.6:
-            self._alt_int = _clamp(self._alt_int + err * dt, -2.0, 2.0)
-        else:
-            self._alt_int *= 0.92
-        out = 1.85 * err + 0.24 * self._alt_int - 0.44 * self.vel[2]
+        # Gazebo's velocity controller compensates gravity, so a well-damped PD
+        # loop holds altitude without integral windup / slow limit cycles.
+        self._alt_int = 0.0
+        out = 1.55 * err - 0.55 * self.vel[2]
         return _clamp(out, -vmax, vmax)
 
     def _slew_cmd(self, tx: float, ty: float, tz: float, tw: float, dt: float) -> Twist:
         """Smooth acceleration slew-rate limiter for crisp, oscillation-free flight."""
         max_axy = 3.4 * dt
-        max_az = 2.4 * dt
+        max_az = 5.0 * dt
         max_aw = 2.2 * dt
         lx, ly, lz, lw = self._last_cmd
         nx = lx + _clamp(tx - lx, -max_axy, max_axy)
@@ -598,9 +522,6 @@ class BonesFlightController(Node):
         now = time.monotonic()
         dt = min(0.2, max(0.001, now - self._last_step))
         self._last_step = now
-
-        if self.munitions.complete_reload(now):
-            self._emit_alert("BİLGİ", "Mühimmat yeniden dolduruldu")
 
         if self.sim_connected and (now - self.last_odom_time) > 2.5:
             self.sim_connected = False
@@ -652,7 +573,7 @@ class BonesFlightController(Node):
         if airborne and self.armed and self.battery_pct <= config.LOW_BATTERY_RTH_PCT:
             if not self._low_bat_triggered and self.mode not in ("RTH", "LANDING", "EMERGENCY_STOP"):
                 self._low_bat_triggered = True
-                self.goto_target = (config.HOME_POS[0], config.HOME_POS[1], max(self.pos[2], config.PAD_TOP_Z + 4.0), 0.40)
+                self.goto_target = (config.HOME_POS[0], config.HOME_POS[1], config.PAD_TOP_Z + 4.0, 0.40)
                 self.mode = "RTH"
                 self._emit_alert("KRİTİK", f"Düşük batarya (%{self.battery_pct:.0f}) — otomatik EVE DÖN aktif!")
         elif self.battery_pct > config.LOW_BATTERY_RTH_PCT + 5.0:
@@ -669,29 +590,6 @@ class BonesFlightController(Node):
         if self.mode == "ARMED":
             self.avoidance_active = False
             self._publish_zero()
-            return
-
-        if self.mode == "KAMIKAZE" and self.goto_target is not None:
-            if self.munitions.kamikaze_due(
-                self.pos, self.goto_target, now, timeout=20.0, radius=1.0, altitude=1.2
-            ):
-                self._detonate_kamikaze()
-                return
-            gx, gy, gz, gyaw = self.goto_target
-            dx, dy = gx - self.pos[0], gy - self.pos[1]
-            wx = _clamp(dx * 0.95 - 0.18 * self.vel[0], -3.2, 3.2)
-            wy = _clamp(dy * 0.95 - 0.18 * self.vel[1], -3.2, 3.2)
-            tx, ty = self._world_to_body_xy(wx, wy)
-            tz = self._alt_pid(gz, dt, vmax=1.6)
-            if math.hypot(dx, dy) > 1.0:
-                desired_yaw = math.atan2(dy, dx)
-                tw = _clamp(_wrap_angle(desired_yaw - self.rpy[2]) * 1.15 - 0.18 * self.ang_vel[2], -0.85, 0.85)
-            elif gyaw is not None:
-                tw = _clamp(_wrap_angle(gyaw - self.rpy[2]) * 1.05 - 0.18 * self.ang_vel[2], -0.65, 0.65)
-            else:
-                tw = 0.0
-            cmd = self._slew_cmd(tx, ty, tz, tw, dt)
-            self.cmd_vel_pub.publish(cmd)
             return
 
         if self.mode == "PAUSED":
@@ -718,11 +616,15 @@ class BonesFlightController(Node):
                 wx, wy = self._body_to_world_xy(vx, vy)
                 wx, wy = self._apply_obstacle_avoidance(wx, wy, "MANUAL", now)
                 tx, ty = self._world_to_body_xy(wx, wy)
-                # Smoothly lock altitude at peak position the moment vertical input stops
+                # Smoothly lock altitude the moment vertical input stops, compensating
+                # for residual climb/descent inertia during braking.
                 if abs(vz) < 0.02:
                     if abs(self._last_manual_vz) >= 0.02 or self.manual_hold_z is None:
-                        self.manual_hold_z = max(config.PAD_TOP_Z + 1.0, self.pos[2])
-                    tz = self._alt_pid(self.manual_hold_z, dt, vmax=1.2)
+                        predicted = self.pos[2] + self.vel[2] * 0.38
+                        self.manual_hold_z = _clamp(
+                            predicted, config.PAD_TOP_Z + 1.0, config.PAD_TOP_Z + config.MAX_ALT
+                        )
+                    tz = _clamp(self._alt_pid(self.manual_hold_z, dt, vmax=2.0), -2.0, 1.6)
                 else:
                     self.manual_hold_z = self.pos[2]
                     tz = vz
@@ -860,7 +762,11 @@ class BonesFlightController(Node):
             "motors_rpm": rpms,
             "flight_seconds": round(self.flight_seconds, 1),
             "trail": list(self.trail),
-            "munitions": self.munitions.status_dict(time.monotonic()),
+            "mark": {
+                "seq": self.mark_seq,
+                "active": time.monotonic() < self.mark_until,
+                "target": list(self.mark_target) if self.mark_target else None,
+            },
             "mission": self.mission_info,
         }
         msg = String()
