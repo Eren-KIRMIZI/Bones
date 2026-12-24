@@ -80,7 +80,16 @@ from std_msgs.msg import Float64, String
 
 from bones_sim import config
 from bones_sim.path_planner import plan_path
+from bones_sim.vfx_player import DEFAULT_DEMO_POS, DEFAULT_LOG_PATH, VfxPlayer
 from bones_sim.vision import Detection, detect_landmarks
+from bones_sim.waypoint_arrival import (
+    DEFAULT_ARRIVAL_THRESHOLD_M,
+    DEFAULT_TARGET_POS,
+    STATE_ARRIVED_DESPAWNED,
+    STATE_EN_ROUTE,
+    STATE_TR,
+    WaypointArrivalController,
+)
 
 
 ROUTES_PATH = Path.home() / ".local" / "share" / "bones" / "routes.json"
@@ -613,6 +622,8 @@ class AerialMiniMapWidget(QWidget):
         self.waypoints: list[dict] = []
         self.mark_target: tuple[float, float] | None = None
         self.attack_target: tuple[float, float] | None = None
+        self.nav_target_marker: tuple[float, float] | None = None
+        self.nav_target_active = False
         self.telemetry: dict = {}
         self.enemy_alert_active = False
         self.default_alt = 4.2
@@ -779,6 +790,22 @@ class AerialMiniMapWidget(QWidget):
             p.setBrush(QBrush(QColor("#e8d474", 220)))
             p.setPen(QPen(QColor("#1c2220"), 1.0))
             p.drawEllipse(QPointF(ax, ay), 3.0, 3.0)
+
+        # Independent Target_Marker beacon on minimap (cyan sphere + amber ring)
+        if self.nav_target_marker is not None:
+            tpt = self._to_px(*self.nav_target_marker)
+            tx, ty = tpt.x(), tpt.y()
+            pulse = 0.5 + 0.5 * math.sin(time.monotonic() * 4.5)
+            alpha = 180 if self.nav_target_active else 110
+            p.setBrush(QBrush(QColor(34, 210, 240, int(alpha * 0.45))))
+            p.setPen(QPen(QColor(250, 198, 60, alpha), 1.8))
+            p.drawEllipse(QPointF(tx, ty), 8.5 + 3.5 * pulse, 8.5 + 3.5 * pulse)
+            p.setBrush(QBrush(QColor(46, 232, 255, 235)))
+            p.setPen(Qt.NoPen)
+            p.drawEllipse(QPointF(tx, ty), 3.6, 3.6)
+            p.setPen(QColor("#a8f4ff"))
+            p.setFont(QFont("DejaVu Sans Mono", 6.5, QFont.Bold))
+            p.drawText(QPointF(tx + 9, ty - 6), "TARGET")
 
         # Kamikaze attack target marker (pulsing red crosshair on the map)
         if self.attack_target is not None:
@@ -1118,6 +1145,12 @@ class CameraHudWidget(QWidget):
         self._shot_seq = 0
         self._shot_flash_start = 0.0
         self._shot_flash_until = 0.0
+        self._vfx_hud: dict = {"active": False, "flash_alpha": 0.0, "shockwave_r": 0.0,
+                               "shockwave_alpha": 0.0, "smoke_alpha": 0.0, "shake_dx": 0.0, "shake_dy": 0.0}
+
+    def set_vfx_hud(self, state: dict) -> None:
+        self._vfx_hud = state
+        self.update()
 
     def _run_detector(self, qimg: QImage) -> tuple[list[Detection], tuple[int, int, int, int, float] | None]:
         """Run modular OpenCV multi-landmark detector (OBS-01, PAD-H, MARK)."""
@@ -1186,10 +1219,13 @@ class CameraHudWidget(QWidget):
         p.fillRect(r, QColor("#121417"))
 
         draw_rect = None
+        vfx_state = self._vfx_hud or {}
+        sx_jit = float(vfx_state.get("shake_dx", 0.0))
+        sy_jit = float(vfx_state.get("shake_dy", 0.0))
         if self._pixmap is not None and not self._pixmap.isNull():
             scaled = self._pixmap.scaled(self.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation)
-            ox = (self.width() - scaled.width()) / 2.0
-            oy = (self.height() - scaled.height()) / 2.0
+            ox = (self.width() - scaled.width()) / 2.0 + sx_jit
+            oy = (self.height() - scaled.height()) / 2.0 + sy_jit
             draw_rect = QRectF(ox, oy, scaled.width(), scaled.height())
             p.drawPixmap(int(ox), int(oy), scaled)
         else:
@@ -1290,6 +1326,24 @@ class CameraHudWidget(QWidget):
                 p.setPen(Qt.NoPen)
                 p.drawEllipse(QPointF(tx, ty), 4.0 + 6.0 * a, 4.0 + 6.0 * a)
 
+        # Independent cinematic VFX HUD overlay (bloom flash, shockwave ring, smoke tint)
+        if vfx_state.get("active"):
+            cx_v = self.width() / 2.0 + sx_jit * 0.5
+            cy_v = self.height() / 2.0 + sy_jit * 0.5
+            smoke_a = float(vfx_state.get("smoke_alpha", 0.0))
+            if smoke_a > 0.01:
+                p.fillRect(r, QColor(42, 40, 38, int(255 * min(0.45, smoke_a))))
+            sw_a = float(vfx_state.get("shockwave_alpha", 0.0))
+            sw_r = float(vfx_state.get("shockwave_r", 0.0))
+            if sw_a > 0.02:
+                rad = 18.0 + sw_r * min(self.width(), self.height()) * 0.62
+                p.setBrush(Qt.NoBrush)
+                p.setPen(QPen(QColor(255, 222, 148, int(225 * sw_a)), max(1.5, 6.0 * sw_a)))
+                p.drawEllipse(QPointF(cx_v, cy_v), rad, rad * 0.78)
+            fl_a = float(vfx_state.get("flash_alpha", 0.0))
+            if fl_a > 0.02:
+                p.fillRect(r, QColor(255, 232, 180, int(190 * min(1.0, fl_a))))
+
         # Subtle aviation crosshair overlay
         cx, cy = self.width() / 2.0, self.height() / 2.0
         p.setPen(QPen(QColor(235, 240, 246, 140), 1.1))
@@ -1343,6 +1397,25 @@ class BonesDesktopWindow(QMainWindow):
         self._last_telem_ts = 0.0
         self._telem_stale = False
 
+        # Independent cinematic VFX player & Target_Marker arrival state machine
+        self.vfx_player = VfxPlayer(
+            on_event_logged=lambda rec: self.sig_alert.emit({
+                "ts": time.time(),
+                "level": "BİLGİ",
+                "message": (
+                    f"VFX #{rec.event_id} {'tamamlandı' if rec.completed else 'iptal edildi'} "
+                    f"({rec.position['x']:.1f}, {rec.position['y']:.1f}, {rec.position['z']:.1f}) · "
+                    f"{rec.duration_s:.2f}s · FPS: {rec.baseline_fps or '-'}→{rec.avg_fps_during or '-'}"
+                ),
+            }),
+        )
+        self.arrival_ctrl = WaypointArrivalController(
+            vfx_player=self.vfx_player,
+            send_cmd=self.ros.send_cmd,
+            on_state_change=self._on_arrival_state_change,
+            threshold_m=DEFAULT_ARRIVAL_THRESHOLD_M,
+        )
+
         self._build_ui()
 
         self.sig_telem.connect(self._update_telemetry)
@@ -1357,6 +1430,11 @@ class BonesDesktopWindow(QMainWindow):
         self._teleop_timer.setInterval(100)
         self._teleop_timer.timeout.connect(self._teleop_tick)
         self._teleop_timer.start()
+
+        self._vfx_timer = QTimer(self)
+        self._vfx_timer.setInterval(50)
+        self._vfx_timer.timeout.connect(self._vfx_tick)
+        self._vfx_timer.start()
 
         self._teleop_keys = {
             Qt.Key_W, Qt.Key_A, Qt.Key_S, Qt.Key_D,
@@ -1475,6 +1553,7 @@ class BonesDesktopWindow(QMainWindow):
         self.tabs.addTab(self._build_routes_tab(), "Rotalar ve Oto")
         self.tabs.addTab(self._build_sensors_tab(), "Kamera ve Sensörler")
         self.tabs.addTab(self._build_charts_tab(), "Grafikler ve Geçmiş")
+        self.tabs.addTab(self._build_vfx_tab(), "VFX ve Hedef")
         self.tabs.addTab(self._build_logs_tab(), "Kayıtlar")
         self.tabs.currentChanged.connect(self._on_tab_changed)
         body.addWidget(self.tabs, 1)
@@ -1969,6 +2048,7 @@ class BonesDesktopWindow(QMainWindow):
             self.ros.set_camera_topic(self.cmb_cam.currentData())
 
     def _update_camera_frame(self, qimg: QImage) -> None:
+        self.vfx_player.record_frame()
         self.cam_hud.set_frame(qimg)
         enemies = [d for d in self.cam_hud._detections if d.label == "DÜŞMAN"]
         self.minimap.enemy_alert_active = bool(enemies)
@@ -2232,6 +2312,218 @@ img{{width:100%;border-radius:2px}}figcaption{{font-size:11px;color:#9ea6b0;marg
 </body></html>"""
         fp.write_text(doc, encoding="utf-8")
         self._append_alert({"ts": time.time(), "level": "BİLGİ", "message": f"HTML görev raporu oluşturuldu: {fp}"})
+
+    # ---------------- Sekme 5: Bağımsız VFX ve Target_Marker Durum Makinesi
+    def _build_vfx_tab(self) -> QWidget:
+        w = QWidget()
+        lay = QVBoxLayout(w)
+        lay.setContentsMargins(10, 10, 10, 10)
+        lay.setSpacing(10)
+
+        gb_vfx = QGroupBox("Sinematik VFX ve Olay Oynatıcı (Uçuş Fiziğinden Bağımsız)")
+        vg = QGridLayout(gb_vfx)
+        vg.setSpacing(7)
+
+        self.chk_vfx_enabled = QCheckBox("VFX Etkin")
+        self.chk_vfx_enabled.setChecked(True)
+        self.chk_vfx_enabled.toggled.connect(self.vfx_player.set_enabled)
+        self.chk_vfx_audio = QCheckBox("Ses Efekti (SFX)")
+        self.chk_vfx_audio.setChecked(True)
+        self.chk_vfx_audio.toggled.connect(lambda c: setattr(self.vfx_player, "audio_enabled", c))
+        vg.addWidget(self.chk_vfx_enabled, 0, 0)
+        vg.addWidget(self.chk_vfx_audio, 0, 1)
+
+        self.spn_vfx_x = QDoubleSpinBox()
+        self.spn_vfx_y = QDoubleSpinBox()
+        self.spn_vfx_z = QDoubleSpinBox()
+        for sp, lo, hi, val in (
+            (self.spn_vfx_x, -35.0, 35.0, DEFAULT_DEMO_POS[0]),
+            (self.spn_vfx_y, -35.0, 35.0, DEFAULT_DEMO_POS[1]),
+            (self.spn_vfx_z, 0.2, 24.0, DEFAULT_DEMO_POS[2]),
+        ):
+            sp.setRange(lo, hi)
+            sp.setSingleStep(0.5)
+            sp.setValue(val)
+            sp.setFocusPolicy(Qt.StrongFocus)
+        coord_row = QHBoxLayout()
+        coord_row.addWidget(QLabel("X:"))
+        coord_row.addWidget(self.spn_vfx_x)
+        coord_row.addWidget(QLabel("Y:"))
+        coord_row.addWidget(self.spn_vfx_y)
+        coord_row.addWidget(QLabel("Z:"))
+        coord_row.addWidget(self.spn_vfx_z)
+        vg.addLayout(coord_row, 1, 0, 1, 3)
+
+        btn_vfx_play = QPushButton("Demo VFX Oynat")
+        btn_vfx_play.setObjectName("startAutoBtn")
+        btn_vfx_play.setMinimumHeight(32)
+        btn_vfx_play.setFocusPolicy(Qt.NoFocus)
+        btn_vfx_play.clicked.connect(self._play_demo_vfx)
+
+        btn_vfx_replay = QPushButton("Tekrar Oynat")
+        btn_vfx_replay.setMinimumHeight(32)
+        btn_vfx_replay.setFocusPolicy(Qt.NoFocus)
+        btn_vfx_replay.clicked.connect(lambda: self.vfx_player.replay())
+
+        btn_vfx_clear = QPushButton("VFX Temizle")
+        btn_vfx_clear.setMinimumHeight(32)
+        btn_vfx_clear.setFocusPolicy(Qt.NoFocus)
+        btn_vfx_clear.clicked.connect(lambda: self.vfx_player.cancel(wait=False))
+
+        vg.addWidget(btn_vfx_play, 2, 0)
+        vg.addWidget(btn_vfx_replay, 2, 1)
+        vg.addWidget(btn_vfx_clear, 2, 2)
+
+        self.lbl_vfx_status = QLabel("DURUM: BOŞTA  ·  Aktif Nesne: 0  ·  Kayıt: 0")
+        self.lbl_vfx_fps = QLabel("FPS — Normal: -  |  VFX Sırası: -")
+        self.lbl_vfx_log = QLabel(f"JSONL Kayıt: {DEFAULT_LOG_PATH}")
+        for idx, lbl in enumerate((self.lbl_vfx_status, self.lbl_vfx_fps, self.lbl_vfx_log)):
+            lbl.setWordWrap(True)
+            lbl.setStyleSheet(
+                "font-family: 'DejaVu Sans Mono', monospace; font-size: 10.5px; "
+                "color: #dce1e8; background-color: #191c1f; border: 1px solid #30353c; "
+                "border-radius: 2px; padding: 4px 7px;"
+            )
+            vg.addWidget(lbl, 3 + idx, 0, 1, 3)
+
+        lay.addWidget(gb_vfx)
+
+        gb_nav = QGroupBox("Rota Noktası Varış ve Despawn (Target_Marker)")
+        ng = QGridLayout(gb_nav)
+        ng.setSpacing(7)
+
+        self.spn_tgt_x = QDoubleSpinBox()
+        self.spn_tgt_y = QDoubleSpinBox()
+        self.spn_tgt_z = QDoubleSpinBox()
+        self.spn_tgt_thr = QDoubleSpinBox()
+        for sp, lo, hi, val in (
+            (self.spn_tgt_x, -30.0, 30.0, DEFAULT_TARGET_POS[0]),
+            (self.spn_tgt_y, -18.0, 28.0, DEFAULT_TARGET_POS[1]),
+            (self.spn_tgt_z, 1.6, 20.0, DEFAULT_TARGET_POS[2]),
+            (self.spn_tgt_thr, 0.25, 3.0, DEFAULT_ARRIVAL_THRESHOLD_M),
+        ):
+            sp.setRange(lo, hi)
+            sp.setSingleStep(0.25)
+            sp.setValue(val)
+            sp.setFocusPolicy(Qt.StrongFocus)
+
+        tgt_row = QHBoxLayout()
+        tgt_row.addWidget(QLabel("X:"))
+        tgt_row.addWidget(self.spn_tgt_x)
+        tgt_row.addWidget(QLabel("Y:"))
+        tgt_row.addWidget(self.spn_tgt_y)
+        tgt_row.addWidget(QLabel("Z:"))
+        tgt_row.addWidget(self.spn_tgt_z)
+        tgt_row.addWidget(QLabel("Eşik (m):"))
+        tgt_row.addWidget(self.spn_tgt_thr)
+        ng.addLayout(tgt_row, 0, 0, 1, 3)
+
+        btn_show_marker = QPushButton("Target_Marker Göster")
+        btn_show_marker.setMinimumHeight(32)
+        btn_show_marker.setFocusPolicy(Qt.NoFocus)
+        btn_show_marker.clicked.connect(self._update_target_marker)
+
+        btn_goto_target = QPushButton("Hedefe Git")
+        btn_goto_target.setObjectName("startAutoBtn")
+        btn_goto_target.setMinimumHeight(32)
+        btn_goto_target.setFocusPolicy(Qt.NoFocus)
+        btn_goto_target.clicked.connect(self._start_goto_target_marker)
+
+        btn_reset_drone = QPushButton("Sıfırla (Reset)")
+        btn_reset_drone.setObjectName("abortBtn")
+        btn_reset_drone.setMinimumHeight(32)
+        btn_reset_drone.setFocusPolicy(Qt.NoFocus)
+        btn_reset_drone.clicked.connect(self._reset_target_marker)
+
+        ng.addWidget(btn_show_marker, 1, 0)
+        ng.addWidget(btn_goto_target, 1, 1)
+        ng.addWidget(btn_reset_drone, 1, 2)
+
+        self.lbl_arrival_state = QLabel("DURUM: BOŞTA  ·  Mesafe: -")
+        self.lbl_arrival_state.setStyleSheet(
+            "font-family: 'DejaVu Sans Mono', monospace; font-size: 10.5px; "
+            "color: #a8f4ff; background-color: #191c1f; border: 1px solid #30353c; "
+            "border-radius: 2px; padding: 4px 7px;"
+        )
+        ng.addWidget(self.lbl_arrival_state, 2, 0, 1, 3)
+
+        hint = QLabel(
+            "Hedefe Git etkinleştiğinde drone Target_Marker küresine yönelir. "
+            "Öklid mesafesi eşik değerin altına düştüğünde on_destination_reached() tetiklenir: "
+            "drone modeli gizlenir, fizik komutları durdurulur ve VFX oynatılır. "
+            "Sıfırla (Reset) drone'u PAD-01 başlangıç noktasına geri getirir."
+        )
+        hint.setWordWrap(True)
+        hint.setStyleSheet("color: #8f98a3; font-size: 9.8px;")
+        ng.addWidget(hint, 3, 0, 1, 3)
+
+        lay.addWidget(gb_nav)
+        lay.addStretch(1)
+        self.minimap.nav_target_marker = (DEFAULT_TARGET_POS[0], DEFAULT_TARGET_POS[1])
+        return w
+
+    def _play_demo_vfx(self) -> None:
+        if not self.vfx_player.enabled:
+            self._append_alert({"ts": time.time(), "level": "UYARI", "message": "VFX devre dışı — önce 'VFX Etkin' kutusunu açın"})
+            return
+        x, y, z = self.spn_vfx_x.value(), self.spn_vfx_y.value(), self.spn_vfx_z.value()
+        self.vfx_player.trigger(x, y, z, reason="gui_demo")
+        self._append_alert({"ts": time.time(), "level": "BİLGİ", "message": f"Demo VFX başlatıldı → ({x:.1f}, {y:.1f}, {z:.1f})"})
+
+    def _update_target_marker(self) -> None:
+        x, y, z = self.spn_tgt_x.value(), self.spn_tgt_y.value(), self.spn_tgt_z.value()
+        self.arrival_ctrl.threshold_m = self.spn_tgt_thr.value()
+        self.arrival_ctrl.set_target(x, y, z, show_marker=True)
+        self.minimap.nav_target_marker = (x, y)
+        self.minimap.update()
+        self._append_alert({"ts": time.time(), "level": "BİLGİ", "message": f"Target_Marker güncellendi → ({x:.1f}, {y:.1f}, {z:.1f})"})
+
+    def _start_goto_target_marker(self) -> None:
+        x, y, z = self.spn_tgt_x.value(), self.spn_tgt_y.value(), self.spn_tgt_z.value()
+        self.arrival_ctrl.threshold_m = self.spn_tgt_thr.value()
+        self.arrival_ctrl.target = (x, y, z)
+        self.minimap.nav_target_marker = (x, y)
+        self.minimap.nav_target_active = True
+        self.minimap.update()
+        self.arrival_ctrl.start_goto_target()
+        self._append_alert({"ts": time.time(), "level": "BİLGİ", "message": f"Hedefe Git aktif → Target_Marker ({x:.1f}, {y:.1f}, {z:.1f})"})
+
+    def _reset_target_marker(self) -> None:
+        self.arrival_ctrl.reset()
+        self.minimap.nav_target_active = False
+        self.minimap.update()
+        self._append_alert({"ts": time.time(), "level": "BİLGİ", "message": "Sıfırla (Reset): drone PAD-01 konumuna geri getirildi"})
+
+    def _on_arrival_state_change(self, state: str, dist: float) -> None:
+        if state == STATE_ARRIVED_DESPAWNED:
+            self.sig_alert.emit({
+                "ts": time.time(),
+                "level": "UYARI",
+                "message": f"on_destination_reached() — mesafe {dist:.2f} m, drone gizlendi ve VFX oynatılıyor",
+            })
+
+    def _vfx_tick(self) -> None:
+        hud_state = self.vfx_player.sample_hud_state()
+        if getattr(self, "cam_hud", None) is not None:
+            self.cam_hud.set_vfx_hud(hud_state)
+        if getattr(self, "lbl_vfx_status", None) is not None:
+            self.lbl_vfx_status.setText(
+                f"DURUM: {self.vfx_player.phase}  ·  "
+                f"Aktif Nesne: {self.vfx_player.active_entity_count}  ·  "
+                f"Kayıt: {self.vfx_player.events_logged}"
+            )
+            bf = f"{self.vfx_player.baseline_fps:.1f}" if self.vfx_player.baseline_fps is not None else "-"
+            vf = f"{self.vfx_player.last_vfx_fps:.1f}" if self.vfx_player.last_vfx_fps is not None else "-"
+            self.lbl_vfx_fps.setText(f"FPS — Normal: {bf}  |  VFX Sırası: {vf}")
+        if getattr(self, "lbl_arrival_state", None) is not None:
+            pos = self.telemetry.get("position") or {}
+            px = float(pos.get("x", 0.0))
+            py = float(pos.get("y", 0.0))
+            pz = float(pos.get("alt_agl", 0.0)) + config.PAD_TOP_Z
+            dist = self.arrival_ctrl.update_position((px, py, pz))
+            st_tr = STATE_TR.get(self.arrival_ctrl.state, self.arrival_ctrl.state)
+            self.lbl_arrival_state.setText(f"DURUM: {st_tr}  ·  Mesafe: {dist:.2f} m  (Eşik: {self.arrival_ctrl.threshold_m:.2f} m)")
+            self.minimap.nav_target_active = (self.arrival_ctrl.state == STATE_EN_ROUTE)
 
     # ---------------- Sekme 4: Sistem Kayıtları
     def _build_logs_tab(self) -> QWidget:
@@ -2499,6 +2791,9 @@ img{{width:100%;border-radius:2px}}figcaption{{font-size:11px;color:#9ea6b0;marg
         if app is not None:
             app.removeEventFilter(self)
         self._teleop_timer.stop()
+        self._vfx_timer.stop()
+        self.arrival_ctrl.shutdown()
+        self.vfx_player.shutdown()
         super().closeEvent(event)
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
