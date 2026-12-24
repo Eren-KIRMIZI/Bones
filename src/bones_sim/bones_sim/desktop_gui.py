@@ -1074,7 +1074,7 @@ class RosBridgeWorker(Node):
 
     def _cb_image(self, msg: RosImage) -> None:
         now = time.monotonic()
-        if (now - self._last_img_ts) < 0.18:  # ~5.5 fps smooth cap (low CPU on VMware)
+        if (now - self._last_img_ts) < 0.066:  # ~15 fps smooth cap (still lazy when camera tab is closed)
             return
         self._last_img_ts = now
         try:
@@ -1147,10 +1147,15 @@ class CameraHudWidget(QWidget):
         self._shot_flash_until = 0.0
         self._vfx_hud: dict = {"active": False, "flash_alpha": 0.0, "shockwave_r": 0.0,
                                "shockwave_alpha": 0.0, "smoke_alpha": 0.0, "shake_dx": 0.0, "shake_dy": 0.0}
+        self._last_det_run_ts = 0.0
+        self._vfx_hud_was_active = False
 
     def set_vfx_hud(self, state: dict) -> None:
+        is_act = bool(state.get("active", False))
         self._vfx_hud = state
-        self.update()
+        if is_act or self._vfx_hud_was_active:
+            self._vfx_hud_was_active = is_act
+            self.update()
 
     def _run_detector(self, qimg: QImage) -> tuple[list[Detection], tuple[int, int, int, int, float] | None]:
         """Run modular OpenCV multi-landmark detector (OBS-01, PAD-H, MARK)."""
@@ -1174,7 +1179,11 @@ class CameraHudWidget(QWidget):
         self._last_qimg = qimg
         self._pixmap = QPixmap.fromImage(qimg)
         if self.detect_enabled:
-            self._detections, self._det_box = self._run_detector(qimg)
+            # Decouple OpenCV detection (~5 Hz) from video display (12-15 FPS) for smooth flight feed
+            now = time.monotonic()
+            if (now - self._last_det_run_ts) >= 0.20:
+                self._last_det_run_ts = now
+                self._detections, self._det_box = self._run_detector(qimg)
         else:
             self._detections, self._det_box = [], None
         self.update()
@@ -1223,7 +1232,8 @@ class CameraHudWidget(QWidget):
         sx_jit = float(vfx_state.get("shake_dx", 0.0))
         sy_jit = float(vfx_state.get("shake_dy", 0.0))
         if self._pixmap is not None and not self._pixmap.isNull():
-            scaled = self._pixmap.scaled(self.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation)
+            # FastTransformation cuts per-frame CPU scaling cost on VMware while keeping live flight smooth
+            scaled = self._pixmap.scaled(self.size(), Qt.KeepAspectRatio, Qt.FastTransformation)
             ox = (self.width() - scaled.width()) / 2.0 + sx_jit
             oy = (self.height() - scaled.height()) / 2.0 + sy_jit
             draw_rect = QRectF(ox, oy, scaled.width(), scaled.height())

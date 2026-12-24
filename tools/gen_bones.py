@@ -384,7 +384,7 @@ def build_sdf(model_dir: Path) -> Path:
           <clip><near>0.08</near><far>240</far></clip>
         </camera>
         <always_on>0</always_on>
-        <update_rate>4</update_rate>
+        <update_rate>15</update_rate>
         <topic>/bones/front_camera/image</topic>
       </sensor>"""
 
@@ -402,7 +402,7 @@ def build_sdf(model_dir: Path) -> Path:
           <clip><near>0.08</near><far>240</far></clip>
         </camera>
         <always_on>0</always_on>
-        <update_rate>3</update_rate>
+        <update_rate>12</update_rate>
         <topic>/bones/gimbal_camera/image</topic>
       </sensor>
     </link>

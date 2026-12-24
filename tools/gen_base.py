@@ -573,8 +573,8 @@ def _camera(name: str, pose: str, fov: float, yaw: float, pitch: float, rate: in
 def build_world() -> Path:
     WORLDS.mkdir(parents=True, exist_ok=True)
     cams = "\n".join([
-        _camera("cam_overview", "22 -18 11.5 0 0 0", fov=1.18, yaw=2.42, pitch=0.36, rate=4),
-        _camera("cam_pad_closeup", "2.3 -2.4 1.38 0 0 0", fov=1.02, yaw=2.35, pitch=0.35, rate=3),
+        _camera("cam_overview", "22 -18 11.5 0 0 0", fov=1.18, yaw=2.42, pitch=0.36, rate=10),
+        _camera("cam_pad_closeup", "2.3 -2.4 1.38 0 0 0", fov=1.02, yaw=2.35, pitch=0.35, rate=10),
         _camera("cam_hangar", "4 -12 4.8 0 0 0", fov=1.15, yaw=2.70, pitch=0.05, rate=1),
         _camera("cam_pad2", "13.0 -17.5 6.8 0 0 0", fov=1.18, yaw=2.05, pitch=0.34, rate=1),
     ])
