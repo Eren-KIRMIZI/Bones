@@ -1,0 +1,25 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<root>
+ <tabbed_widget name="Bones Flight Analysis" parent="main_window">
+  <Tab tab_name="Position &amp; Velocity" containers="1">
+   <Container>
+    <DockSplitter count="2" orientation="-" sizes="0.5;0.5">
+     <DockArea name="Position (m)">
+      <plot flip_y="false" flip_x="false">
+       <curve name="/bones/odometry/pose/pose/position/x"/>
+       <curve name="/bones/odometry/pose/pose/position/y"/>
+       <curve name="/bones/odometry/pose/pose/position/z"/>
+      </plot>
+     </DockArea>
+     <DockArea name="Linear Velocity (m/s)">
+      <plot flip_y="false" flip_x="false">
+       <curve name="/bones/odometry/twist/twist/linear/x"/>
+       <curve name="/bones/odometry/twist/twist/linear/y"/>
+       <curve name="/bones/odometry/twist/twist/linear/z"/>
+      </plot>
+     </DockArea>
+    </DockSplitter>
+   </Container>
+  </Tab>
+ </tabbed_widget>
+</root>

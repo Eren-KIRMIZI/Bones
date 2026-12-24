@@ -1413,6 +1413,7 @@ class BonesDesktopWindow(QMainWindow):
             vfx_player=self.vfx_player,
             send_cmd=self.ros.send_cmd,
             on_state_change=self._on_arrival_state_change,
+            on_proximity_stage=self._on_proximity_stage,
             threshold_m=DEFAULT_ARRIVAL_THRESHOLD_M,
         )
 
@@ -2370,9 +2371,15 @@ img{{width:100%;border-radius:2px}}figcaption{{font-size:11px;color:#9ea6b0;marg
         btn_vfx_clear.setFocusPolicy(Qt.NoFocus)
         btn_vfx_clear.clicked.connect(lambda: self.vfx_player.cancel(wait=False))
 
+        btn_vfx_scenario = QPushButton("Senaryo Oynat (2 Olay)")
+        btn_vfx_scenario.setMinimumHeight(28)
+        btn_vfx_scenario.setFocusPolicy(Qt.NoFocus)
+        btn_vfx_scenario.clicked.connect(self._play_demo_scenario)
+
         vg.addWidget(btn_vfx_play, 2, 0)
         vg.addWidget(btn_vfx_replay, 2, 1)
         vg.addWidget(btn_vfx_clear, 2, 2)
+        vg.addWidget(btn_vfx_scenario, 3, 0, 1, 3)
 
         self.lbl_vfx_status = QLabel("DURUM: BOŞTA  ·  Aktif Nesne: 0  ·  Kayıt: 0")
         self.lbl_vfx_fps = QLabel("FPS — Normal: -  |  VFX Sırası: -")
@@ -2384,7 +2391,7 @@ img{{width:100%;border-radius:2px}}figcaption{{font-size:11px;color:#9ea6b0;marg
                 "color: #dce1e8; background-color: #191c1f; border: 1px solid #30353c; "
                 "border-radius: 2px; padding: 4px 7px;"
             )
-            vg.addWidget(lbl, 3 + idx, 0, 1, 3)
+            vg.addWidget(lbl, 4 + idx, 0, 1, 3)
 
         lay.addWidget(gb_vfx)
 
@@ -2396,14 +2403,16 @@ img{{width:100%;border-radius:2px}}figcaption{{font-size:11px;color:#9ea6b0;marg
         self.spn_tgt_y = QDoubleSpinBox()
         self.spn_tgt_z = QDoubleSpinBox()
         self.spn_tgt_thr = QDoubleSpinBox()
+        self.spn_prox_outer = QDoubleSpinBox()
         for sp, lo, hi, val in (
             (self.spn_tgt_x, -30.0, 30.0, DEFAULT_TARGET_POS[0]),
             (self.spn_tgt_y, -18.0, 28.0, DEFAULT_TARGET_POS[1]),
             (self.spn_tgt_z, 1.6, 20.0, DEFAULT_TARGET_POS[2]),
             (self.spn_tgt_thr, 0.25, 3.0, DEFAULT_ARRIVAL_THRESHOLD_M),
+            (self.spn_prox_outer, 2.0, 250.0, 12.0),
         ):
             sp.setRange(lo, hi)
-            sp.setSingleStep(0.25)
+            sp.setSingleStep(0.5 if hi > 50 else 0.25)
             sp.setValue(val)
             sp.setFocusPolicy(Qt.StrongFocus)
 
@@ -2414,8 +2423,10 @@ img{{width:100%;border-radius:2px}}figcaption{{font-size:11px;color:#9ea6b0;marg
         tgt_row.addWidget(self.spn_tgt_y)
         tgt_row.addWidget(QLabel("Z:"))
         tgt_row.addWidget(self.spn_tgt_z)
-        tgt_row.addWidget(QLabel("Eşik (m):"))
+        tgt_row.addWidget(QLabel("Eşik:"))
         tgt_row.addWidget(self.spn_tgt_thr)
+        tgt_row.addWidget(QLabel("Yaklaşma:"))
+        tgt_row.addWidget(self.spn_prox_outer)
         ng.addLayout(tgt_row, 0, 0, 1, 3)
 
         btn_show_marker = QPushButton("Target_Marker Göster")
@@ -2449,9 +2460,9 @@ img{{width:100%;border-radius:2px}}figcaption{{font-size:11px;color:#9ea6b0;marg
 
         hint = QLabel(
             "Hedefe Git etkinleştiğinde drone Target_Marker küresine yönelir. "
-            "Öklid mesafesi eşik değerin altına düştüğünde on_destination_reached() tetiklenir: "
-            "drone modeli gizlenir, fizik komutları durdurulur ve VFX oynatılır. "
-            "Sıfırla (Reset) drone'u PAD-01 başlangıç noktasına geri getirir."
+            "Yaklaşma mesafesinde (varsayılan 12/6/3 m; büyük sahnelerde 250 m'ye kadar) "
+            "sinematik HUD nabzı tetiklenir. Eşik altında on_destination_reached() çalışır: "
+            "model gizlenir, fizik durur ve VFX oynatılır. Sıfırla (Reset) drone'u PAD-01'e döndürür."
         )
         hint.setWordWrap(True)
         hint.setStyleSheet("color: #8f98a3; font-size: 9.8px;")
@@ -2470,9 +2481,30 @@ img{{width:100%;border-radius:2px}}figcaption{{font-size:11px;color:#9ea6b0;marg
         self.vfx_player.trigger(x, y, z, reason="gui_demo")
         self._append_alert({"ts": time.time(), "level": "BİLGİ", "message": f"Demo VFX başlatıldı → ({x:.1f}, {y:.1f}, {z:.1f})"})
 
+    def _play_demo_scenario(self) -> None:
+        if not self.vfx_player.enabled:
+            self._append_alert({"ts": time.time(), "level": "UYARI", "message": "VFX devre dışı — önce 'VFX Etkin' kutusunu açın"})
+            return
+        x, y, z = self.spn_vfx_x.value(), self.spn_vfx_y.value(), self.spn_vfx_z.value()
+        self.vfx_player.run_scenario([
+            {"delay_s": 0.0, "x": x, "y": y, "z": z, "reason": "scenario_primary"},
+            {"delay_s": 0.6, "x": x + 2.8, "y": y - 2.2, "z": z + 0.5, "reason": "scenario_secondary"},
+        ])
+        self._append_alert({"ts": time.time(), "level": "BİLGİ", "message": "Sinematik VFX senaryosu başlatıldı (2 ardışık olay)"})
+
+    def _on_proximity_stage(self, level: int, dist: float) -> None:
+        self.vfx_player.trigger_approach_pulse(level=level)
+        self.sig_alert.emit({
+            "ts": time.time(),
+            "level": "BİLGİ",
+            "message": f"Yaklaşma efekti S-{level} ({dist:.1f} m) — Target_Marker menzilinde",
+        })
+
     def _update_target_marker(self) -> None:
         x, y, z = self.spn_tgt_x.value(), self.spn_tgt_y.value(), self.spn_tgt_z.value()
+        outer = self.spn_prox_outer.value()
         self.arrival_ctrl.threshold_m = self.spn_tgt_thr.value()
+        self.arrival_ctrl.proximity_stages_m = sorted({round(outer, 1), round(outer * 0.5, 1), round(outer * 0.25, 1)}, reverse=True)
         self.arrival_ctrl.set_target(x, y, z, show_marker=True)
         self.minimap.nav_target_marker = (x, y)
         self.minimap.update()
@@ -2480,7 +2512,9 @@ img{{width:100%;border-radius:2px}}figcaption{{font-size:11px;color:#9ea6b0;marg
 
     def _start_goto_target_marker(self) -> None:
         x, y, z = self.spn_tgt_x.value(), self.spn_tgt_y.value(), self.spn_tgt_z.value()
+        outer = self.spn_prox_outer.value()
         self.arrival_ctrl.threshold_m = self.spn_tgt_thr.value()
+        self.arrival_ctrl.proximity_stages_m = sorted({round(outer, 1), round(outer * 0.5, 1), round(outer * 0.25, 1)}, reverse=True)
         self.arrival_ctrl.target = (x, y, z)
         self.minimap.nav_target_marker = (x, y)
         self.minimap.nav_target_active = True

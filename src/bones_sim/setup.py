@@ -27,6 +27,7 @@ setup(
             'flight_controller = bones_sim.flight_controller:main',
             'mission_manager = bones_sim.mission_manager:main',
             'desktop_gui = bones_sim.desktop_gui:main',
+            'tf_broadcaster = bones_sim.tf_broadcaster:main',
         ],
     },
 )

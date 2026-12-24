@@ -16,7 +16,6 @@ from nav_msgs.msg import Odometry
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import Imu, JointState, LaserScan, NavSatFix
 from std_msgs.msg import Bool, String
-from visualization_msgs.msg import Marker
 
 from bones_sim import config
 from bones_sim.munitions import MunitionState

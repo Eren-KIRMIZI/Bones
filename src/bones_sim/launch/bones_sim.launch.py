@@ -72,6 +72,12 @@ def generate_launch_description() -> LaunchDescription:
         ),
         Node(
             package="bones_sim",
+            executable="tf_broadcaster",
+            name="bones_tf_broadcaster",
+            output="screen",
+        ),
+        Node(
+            package="bones_sim",
             executable="desktop_gui",
             name="bones_desktop_gui",
             output="screen",

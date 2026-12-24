@@ -1,0 +1,30 @@
+{
+  "configById": {
+    "3D!bones": {
+      "cameraState": { "distance": 18, "perspective": true, "thetaOffset": 45, "phi": 55 },
+      "followTf": "base_link",
+      "topics": {
+        "/bones/scan": { "visible": true, "colorField": "intensity", "pointSize": 4 }
+      }
+    },
+    "Image!fpv": { "imageTopic": "/bones/front_camera/image" },
+    "Plot!alt": {
+      "title": "Altitude & Velocity (Odometry)",
+      "paths": [
+        { "value": "/bones/odometry.pose.pose.position.z", "enabled": true, "label": "z (m)" },
+        { "value": "/bones/odometry.twist.twist.linear.x", "enabled": true, "label": "vx (m/s)" }
+      ]
+    },
+    "RawMessages!telem": { "topicPath": "/bones/telemetry" }
+  },
+  "layout": {
+    "first": "3D!bones",
+    "second": {
+      "first": "Image!fpv",
+      "second": { "first": "Plot!alt", "second": "RawMessages!telem", "direction": "column" },
+      "direction": "column"
+    },
+    "direction": "row",
+    "splitPercentage": 52
+  }
+}

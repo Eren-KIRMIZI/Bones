@@ -131,8 +131,11 @@ class GazeboEntityAdapter:
         return self._run(f"/world/{self.world_name}/create", "gz.msgs.EntityFactory", req, timeout_s=4.0)
 
 
+DEFAULT_PROXIMITY_STAGES_M: tuple[float, float, float] = (12.0, 6.0, 3.0)
+
+
 class WaypointArrivalController:
-    """State machine managing `Target_Marker`, Euclidean arrival check, despawn, VFX and reset."""
+    """State machine managing `Target_Marker`, proximity cinematic cues, Euclidean arrival, despawn & reset."""
 
     def __init__(
         self,
@@ -140,15 +143,21 @@ class WaypointArrivalController:
         send_cmd: Callable[[dict], None],
         adapter: SceneEntityAdapter | None = None,
         on_state_change: Callable[[str, float], None] | None = None,
+        on_proximity_stage: Callable[[int, float], None] | None = None,
         threshold_m: float = DEFAULT_ARRIVAL_THRESHOLD_M,
+        proximity_stages_m: tuple[float, ...] = DEFAULT_PROXIMITY_STAGES_M,
     ) -> None:
         self.vfx = vfx_player
         self.send_cmd = send_cmd
         self.adapter: SceneEntityAdapter = adapter if adapter is not None else GazeboEntityAdapter()
         self.on_state_change = on_state_change
+        self.on_proximity_stage = on_proximity_stage
 
         self.target: tuple[float, float, float] = DEFAULT_TARGET_POS
         self.threshold_m: float = max(0.2, float(threshold_m))
+        self.proximity_stages_m: list[float] = sorted({max(0.5, float(r)) for r in proximity_stages_m}, reverse=True)
+        self._fired_stages: set[int] = set()
+        self.active_proximity_level: int = 0
         self.state: str = STATE_IDLE
         self.marker_visible: bool = False
         self.last_distance_m: float = 0.0
@@ -181,6 +190,8 @@ class WaypointArrivalController:
             self.state = STATE_EN_ROUTE
             self._arrived_once = False
             self.drone_hidden = False
+            self._fired_stages.clear()
+            self.active_proximity_level = 0
         agl_z = max(1.5, tz - config.PAD_TOP_Z)
         self.send_cmd({"action": "GOTO", "x": tx, "y": ty, "z": agl_z, "mode": "MISSION"})
         self._notify()
@@ -191,11 +202,26 @@ class WaypointArrivalController:
         dist = math.sqrt((pos[0] - tx) ** 2 + (pos[1] - ty) ** 2 + (pos[2] - tz) ** 2)
         self.last_distance_m = dist
         should_trigger = False
+        new_stage: tuple[int, float] | None = None
         with self._lock:
-            if self.state == STATE_EN_ROUTE and not self._arrived_once and dist < self.threshold_m:
-                self._arrived_once = True
-                self.state = STATE_ARRIVED_DESPAWNED
-                should_trigger = True
+            if self.state == STATE_EN_ROUTE and not self._arrived_once:
+                if dist < self.threshold_m:
+                    self._arrived_once = True
+                    self.state = STATE_ARRIVED_DESPAWNED
+                    self.active_proximity_level = len(self.proximity_stages_m)
+                    should_trigger = True
+                else:
+                    for idx, radius in enumerate(self.proximity_stages_m):
+                        level = idx + 1
+                        if dist <= radius and level not in self._fired_stages:
+                            self._fired_stages.add(level)
+                            self.active_proximity_level = max(self.active_proximity_level, level)
+                            new_stage = (level, radius)
+        if new_stage is not None and self.on_proximity_stage is not None:
+            try:
+                self.on_proximity_stage(new_stage[0], dist)
+            except Exception:
+                pass
         if should_trigger:
             self.on_destination_reached(async_gz=async_gz)
         return dist
@@ -225,6 +251,8 @@ class WaypointArrivalController:
             self.state = STATE_IDLE
             self._arrived_once = False
             self.drone_hidden = False
+            self._fired_stages.clear()
+            self.active_proximity_level = 0
         home_x, home_y = config.HOME_POS
         home_z = config.PAD_TOP_Z + 0.273  # 0.368 m exact match to bones_base.sdf
         if async_gz:

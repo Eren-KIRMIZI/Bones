@@ -15,10 +15,10 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install lightweight Python test deps
-        run: pip install --quiet numpy opencv-python-headless pytest
+        run: pip install --quiet numpy opencv-python-headless pytest pytest-cov
       - name: Syntax check Python modules
-        run: python3 -m py_compile src/bones_sim/bones_sim/*.py tools/*.py scripts/test_integration.py tests/test_core.py
+        run: python3 -m py_compile src/bones_sim/bones_sim/*.py tools/*.py scripts/test_integration.py tests/*.py
       - name: Validate shell launcher
         run: bash -n scripts/start.sh
-      - name: Run unit tests (A*, OpenCV vision, config)
-        run: pytest -v tests/test_core.py
+      - name: Run full unit test suite with coverage
+        run: pytest -v --cov=src/bones_sim/bones_sim --cov-report=term-missing tests/

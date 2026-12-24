@@ -128,13 +128,23 @@ flowchart LR
 
 # Headless Gazebo + Masaüstü Paneli (düşük kaynaklı VM için)
 ./scripts/start.sh --headless
+
+# Docker ile tekrarlanabilir çalıştırma ve Foxglove Studio (port 8765)
+docker compose up --build
 ```
+
+### Mühendislik Modülleri (P0/P1)
+
+- **EKF Durum Kestirici (`src/bones_sim/bones_sim/state_estimator.py`):** 9 boyutlu (`p, v, b_a`) Joseph-formlu Kalman filtresi; IMU, GPS, barometre ve GPS-denied optik akış füzyonu + aykırı değer reddi (`Mahalanobis` kapısı).
+- **`tf2` Dönüşüm Yayıncısı (`src/bones_sim/bones_sim/tf_broadcaster.py`):** `world → odom → base_link → lidar_link / front_camera_link / gimbal_link`.
+- **Sinematik VFX & Varış Durum Makinesi (`vfx_player.py`, `waypoint_arrival.py`):** Bağımsız zaman çizelgesi, 16 parçalı içi boş şok dalgası halkası, dinamik nokta ışığı, ateş/kıvılcım/duman, kamera sarsıntısı, `.wav` ses efekti, yaklaşma nabzı (`12/6/3 m` veya ayarlanabilir), JSON senaryo oynatıcı ve `vfx_events.jsonl` kaydı.
+- **Gözlemlenebilirlik Profilleri:** `config/foxglove_layout.json` (Foxglove Studio) ve `config/plotjuggler_layout.xml` (PlotJuggler).
 
 ### Testler
 
 ```bash
-# Birim testler (A*, OpenCV çoklu nesne algılama, config)
-pytest -v tests/test_core.py
+# Tüm birim testler (A*, OpenCV, mühimmat, VFX, varış, EKF & GPS-denied)
+pytest -v tests/
 
 # Uçtan uca canlı Gazebo + Lidar + Rüzgar + Çoklu Tur + Düşük Batarya testi
 python3 scripts/test_integration.py --live

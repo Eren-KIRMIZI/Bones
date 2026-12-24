@@ -445,6 +445,42 @@ class VfxPlayer:
         lx, ly, lz = self.last_position
         return self.trigger(lx, ly, lz, reason="replay", blocking=blocking)
 
+    def trigger_approach_pulse(self, level: int = 1, duration_s: float = 0.65) -> None:
+        """Non-destructive cinematic HUD pulse + subtle ambient glow when approaching Target_Marker."""
+        if not self.enabled:
+            return
+        with self._lock:
+            if self._active:
+                return
+            self._approach_pulse_start = time.monotonic()
+            self._approach_pulse_until = self._approach_pulse_start + max(0.2, float(duration_s))
+            self._approach_pulse_level = max(1, min(3, int(level)))
+
+    def run_scenario(self, events: list[dict], blocking: bool = False) -> None:
+        """Play a sequence of timed cinematic VFX events: [{'delay_s': 0.0, 'x': 8.5, 'y': 4.5, 'z': 2.2, 'reason': '...'}]."""
+        if not self.enabled or not events:
+            return
+
+        def _worker() -> None:
+            for ev in events:
+                if not self.enabled:
+                    break
+                delay = max(0.0, float(ev.get("delay_s", 0.0)))
+                if delay > 0.0:
+                    time.sleep(delay)
+                self.trigger(
+                    float(ev.get("x", self._last_pos[0])),
+                    float(ev.get("y", self._last_pos[1])),
+                    float(ev.get("z", self._last_pos[2])),
+                    reason=str(ev.get("reason", "scenario")),
+                    blocking=True,
+                )
+
+        if blocking:
+            _worker()
+        else:
+            threading.Thread(target=_worker, daemon=True, name="vfx-scenario").start()
+
     def cancel(self, wait: bool = False) -> None:
         self._cancel_evt.set()
         w = self._worker
@@ -462,7 +498,23 @@ class VfxPlayer:
         """Return lightweight overlay & camera-shake parameters for the GUI camera widget."""
         t_now = time.monotonic() if now is None else float(now)
         with self._lock:
+            ap_until = getattr(self, "_approach_pulse_until", 0.0)
+            ap_start = getattr(self, "_approach_pulse_start", 0.0)
+            ap_lvl = getattr(self, "_approach_pulse_level", 1)
             if not self._active:
+                if t_now < ap_until:
+                    dur = max(0.1, ap_until - ap_start)
+                    p_t = min(1.0, max(0.0, (t_now - ap_start) / dur))
+                    amp = 0.25 + 0.20 * ap_lvl
+                    return {
+                        "active": True, "phase": f"YAKLAŞMA S-{ap_lvl}", "t": round(t_now - ap_start, 3),
+                        "flash_alpha": round((1.0 - p_t) * 0.28 * amp, 3),
+                        "shockwave_r": round(p_t, 3),
+                        "shockwave_alpha": round((1.0 - p_t) * 0.72 * amp, 3),
+                        "smoke_alpha": 0.0,
+                        "shake_dx": round(math.sin((t_now - ap_start) * 52.0) * 2.2 * ap_lvl * (1.0 - p_t), 2),
+                        "shake_dy": round(math.cos((t_now - ap_start) * 41.0) * 1.6 * ap_lvl * (1.0 - p_t), 2),
+                    }
                 return {
                     "active": False, "phase": self._phase, "t": 0.0,
                     "flash_alpha": 0.0, "shockwave_r": 0.0, "shockwave_alpha": 0.0,

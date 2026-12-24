@@ -1,0 +1,21 @@
+services:
+  bones-sim:
+    build: .
+    container_name: bones-sim
+    network_mode: host
+    environment:
+      - QT_QPA_PLATFORM=offscreen
+      - BONES_ROOT=/ws/Bones
+      - GZ_SIM_RESOURCE_PATH=/ws/Bones/assets/models
+      - SDF_PATH=/ws/Bones/assets/models
+    volumes:
+      - ./data:/root/.local/share/bones
+    command: ["bash", "-lc", "./scripts/start.sh --headless --no-gui"]
+
+  foxglove-bridge:
+    build: .
+    container_name: bones-foxglove
+    network_mode: host
+    depends_on:
+      - bones-sim
+    command: ["bash", "-lc", "source /opt/ros/jazzy/setup.bash && source install/setup.bash && ros2 launch foxglove_bridge foxglove_bridge_launch.xml port:=8765"]
