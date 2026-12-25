@@ -87,30 +87,30 @@ def _make_model_sdf(model_name: str, visuals_xml: str) -> str:
 def _vis_box(name: str, pose: str, size: str, col: str, emis: str, trans: float = 0.0) -> str:
     t_tag = f"<transparency>{trans:.2f}</transparency>" if trans > 0.0 else ""
     return (
-        f'<visual name="{name}"><pose>{pose}</pose><cast_shadows>false</cast_shadows>'
+        f'<visual name="{name}"><pose>{pose}</pose><cast_shadows>false</cast_shadows>{t_tag}'
         f'<geometry><box><size>{size}</size></box></geometry>'
         f'<material><ambient>{col}</ambient><diffuse>{col}</diffuse>'
-        f'<emissive>{emis}</emissive>{t_tag}</material></visual>'
+        f'<emissive>{emis}</emissive></material></visual>'
     )
 
 
 def _vis_sphere(name: str, pose: str, radius: float, col: str, emis: str, trans: float = 0.0) -> str:
     t_tag = f"<transparency>{trans:.2f}</transparency>" if trans > 0.0 else ""
     return (
-        f'<visual name="{name}"><pose>{pose}</pose><cast_shadows>false</cast_shadows>'
+        f'<visual name="{name}"><pose>{pose}</pose><cast_shadows>false</cast_shadows>{t_tag}'
         f'<geometry><sphere><radius>{radius:.3f}</radius></sphere></geometry>'
         f'<material><ambient>{col}</ambient><diffuse>{col}</diffuse>'
-        f'<emissive>{emis}</emissive>{t_tag}</material></visual>'
+        f'<emissive>{emis}</emissive></material></visual>'
     )
 
 
 def _vis_cyl(name: str, pose: str, radius: float, length: float, col: str, emis: str, trans: float = 0.0) -> str:
     t_tag = f"<transparency>{trans:.2f}</transparency>" if trans > 0.0 else ""
     return (
-        f'<visual name="{name}"><pose>{pose}</pose><cast_shadows>false</cast_shadows>'
+        f'<visual name="{name}"><pose>{pose}</pose><cast_shadows>false</cast_shadows>{t_tag}'
         f'<geometry><cylinder><radius>{radius:.3f}</radius><length>{length:.3f}</length></cylinder></geometry>'
         f'<material><ambient>{col}</ambient><diffuse>{col}</diffuse>'
-        f'<emissive>{emis}</emissive>{t_tag}</material></visual>'
+        f'<emissive>{emis}</emissive></material></visual>'
     )
 
 

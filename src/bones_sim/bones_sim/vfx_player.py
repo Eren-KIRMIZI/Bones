@@ -68,10 +68,10 @@ def _visual_sphere(name: str, pose: str, radius: float, amb: str, diff: str, emi
                    trans: float = 0.0) -> str:
     t_tag = f"<transparency>{trans:.2f}</transparency>" if trans > 0.0 else ""
     return (
-        f'<visual name="{name}"><pose>{pose}</pose><cast_shadows>false</cast_shadows>'
+        f'<visual name="{name}"><pose>{pose}</pose><cast_shadows>false</cast_shadows>{t_tag}'
         f'<geometry><sphere><radius>{radius:.3f}</radius></sphere></geometry>'
         f'<material><ambient>{amb}</ambient><diffuse>{diff}</diffuse>'
-        f'<emissive>{emis}</emissive>{t_tag}</material></visual>'
+        f'<emissive>{emis}</emissive></material></visual>'
     )
 
 
@@ -79,10 +79,10 @@ def _visual_cylinder(name: str, pose: str, radius: float, length: float, amb: st
                      emis: str, trans: float = 0.0) -> str:
     t_tag = f"<transparency>{trans:.2f}</transparency>" if trans > 0.0 else ""
     return (
-        f'<visual name="{name}"><pose>{pose}</pose><cast_shadows>false</cast_shadows>'
+        f'<visual name="{name}"><pose>{pose}</pose><cast_shadows>false</cast_shadows>{t_tag}'
         f'<geometry><cylinder><radius>{radius:.3f}</radius><length>{length:.3f}</length></cylinder></geometry>'
         f'<material><ambient>{amb}</ambient><diffuse>{diff}</diffuse>'
-        f'<emissive>{emis}</emissive>{t_tag}</material></visual>'
+        f'<emissive>{emis}</emissive></material></visual>'
     )
 
 
@@ -90,10 +90,10 @@ def _visual_box(name: str, pose: str, size: str, amb: str, diff: str, emis: str,
                 trans: float = 0.0) -> str:
     t_tag = f"<transparency>{trans:.2f}</transparency>" if trans > 0.0 else ""
     return (
-        f'<visual name="{name}"><pose>{pose}</pose><cast_shadows>false</cast_shadows>'
+        f'<visual name="{name}"><pose>{pose}</pose><cast_shadows>false</cast_shadows>{t_tag}'
         f'<geometry><box><size>{size}</size></box></geometry>'
         f'<material><ambient>{amb}</ambient><diffuse>{diff}</diffuse>'
-        f'<emissive>{emis}</emissive>{t_tag}</material></visual>'
+        f'<emissive>{emis}</emissive></material></visual>'
     )
 
 

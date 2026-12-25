@@ -1109,13 +1109,14 @@ class CameraHudWidget(QWidget):
                     f"Yeniden Doğuş: {float(arc.get('respawn_countdown', 0.0)):.1f} sn",
                 )
 
-        # Subtle aviation crosshair overlay
-        cx, cy = self.width() / 2.0, self.height() / 2.0
-        p.setPen(QPen(QColor(235, 240, 246, 140), 1.1))
-        p.drawLine(QPointF(cx - 16, cy), QPointF(cx - 5, cy))
-        p.drawLine(QPointF(cx + 5, cy), QPointF(cx + 16, cy))
-        p.drawLine(QPointF(cx, cy - 12), QPointF(cx, cy - 4))
-        p.drawLine(QPointF(cx, cy + 4), QPointF(cx, cy + 12))
+        # Subtle aviation crosshair overlay (hidden behind cinematic end card)
+        if not (self._arcade_hud or {}).get("cinematic_active"):
+            cx, cy = self.width() / 2.0, self.height() / 2.0
+            p.setPen(QPen(QColor(235, 240, 246, 140), 1.1))
+            p.drawLine(QPointF(cx - 16, cy), QPointF(cx - 5, cy))
+            p.drawLine(QPointF(cx + 5, cy), QPointF(cx + 16, cy))
+            p.drawLine(QPointF(cx, cy - 12), QPointF(cx, cy - 4))
+            p.drawLine(QPointF(cx, cy + 4), QPointF(cx, cy + 12))
 
         # Minimal top/bottom HUD strip
         pos = self._telemetry.get("position", {})

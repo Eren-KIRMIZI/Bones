@@ -8,11 +8,19 @@ Bu README, repoyu GitHub üzerinden inceleyen herkesin simülasyonu çalıştır
 
 ---
 
-## Sinematik Tanıtım Videosu (LinkedIn / Demo)
+## Sinematik Tanıtım Videosu (LinkedIn / 1080p Full HD)
 
-Tüm modüllerin, canlı uçuşun, ışık geçişlerinin, `patrol_rover` dinamik engelinin, OpenCV algılamanın, 6 masaüstü panelinin ve bağımsız sinematik VFX oynatıcısının yer aldığı `1280×720` video:
+**75 saniye · `1920×1080` Full HD (`16:9`, `24 FPS`, `H.264` + stereo sinematik müzik)** — tüm bölümleriyle sıfırdan çekilmiş profesyonel tanıtım filmi:
 
-- **[Tanıtım Videosunu İndir / İzle (`docs/bones_showcase.mp4`)](docs/bones_showcase.mp4)**
+- **00–06 sn · Intro:** Metalik ışık geçişi, filigransız izole `Bones` silüeti ve `BONES` başlığı
+- **06–14 sn · Environment:** Kale Vadisi geniş plan + Gündüz / Alacakaranlık / Gece ışık geçişleri
+- **14–26 sn · Robot Showcase:** Stüdyo ortamında 360° yörünge ve optik/gimbal yakın çekimleri
+- **26–41 sn · Flight Sequence:** Gerçek Gazebo fiziğiyle kalkış, yan takip ve alçak kahraman geçişi
+- **41–53 sn · Engineering:** `360° LiDAR`, `15 FPS FPV`, OpenCV algılama, canlı `EKF` ve telemetri panelleri
+- **53–63 sn · Simulation Effects:** Hologram poligon, sanal iz/kıvılcım/enkaz/duman ve `VfxPlayer` kapanış kartı
+- **63–75 sn · Outro:** Sakin ön plan, kararma, `ENGINEERED IN SIMULATION.` ve GitHub bağlantısı
+
+- **[75s Full HD Tanıtım Videosunu İndir / İzle (`docs/bones_showcase.mp4`)](docs/bones_showcase.mp4)**
 
 Canlı uçuş ve görsel takip (IBVS) GIF özeti:
 
@@ -77,18 +85,31 @@ Avlu çevresine yerleştirilen **4 adet silahsız gözlem hedefi** (`soldier_01.
 
 ---
 
-## 5 · Bağımsız Sinematik VFX & `Target_Marker` Sahnesi
+## 5 · Bağımsız Sinematik VFX, Hologram Poligon ve `Target_Marker` Sahnesi
 
-Uçuş fiziğinden ve kontrolcüden tamamen bağımsız çalışan [vfx_player.py](src/bones_sim/bones_sim/vfx_player.py) ve [waypoint_arrival.py](src/bones_sim/bones_sim/waypoint_arrival.py) modülleri, sahnedeki **`Target_Marker`** koordinatında zaman çizelgesine bağlı görsel/işitsel efekt oynatır:
+Uçuş fiziğinden, PID, EKF ve OpenCV tespitlerinden tamamen bağımsız çalışan [vfx_player.py](src/bones_sim/bones_sim/vfx_player.py), [arcade_range.py](src/bones_sim/bones_sim/arcade_range.py) ve [waypoint_arrival.py](src/bones_sim/bones_sim/waypoint_arrival.py) modülleri, sahnedeki hologram hedeflerde ve **`Target_Marker`** koordinatında zaman çizelgesine bağlı sanal görsel/işitsel efektler oynatır:
+
+### Hologram Poligon Hedefleri (`arcade_range.py`)
+
+Manuel / Otomatik modda **`1..8`** adet yarı saydam hologram hedef (OGRE 1 uyumlu, `<transparency>` `<visual>` altında) avlu üzerinde oluşturulur; otomatik döngü sırayla hedef seçer, sanal iz/kıvılcım/enkaz/duman/ses ve skor animasyonu oynatır, hedefi parçalayıp yeniler ve her 5 isabette otomatik sinematik olayı tetikler:
+
+![Hologram Poligon Hedefleri Gazebo Görünümü](docs/stage_hologram_range.png)
+
+### Geliştirilmiş `VfxPlayer` — Enkaz, Kıvılcım, Şok Dalgası & Zemin İzi
 
 ![Sinematik VFX ve Target_Marker Gösterimi](docs/stage_vfx_showcase.png)
 
 - **16 parçalı içi boş genişleyen şok dalgası halkası** (`r = 1.15 → 2.35 → 3.85 m`, içerideki alevi kapatmaz).
 - **`fx_point` dinamik nokta ışığı** + çevresel `hero_key` ışık değişimi (temizlikte otomatik eski haline döner).
-- **Çok katmanlı ateş, kıvılcım ve yükselen koyu gri duman** kümeleri (OGRE 1 uyumlu).
-- **Kamera sarsıntısı + sentezlenmiş `.wav` ses efekti** (`pw-play` / `aplay`).
-- **Yaklaşma nabzı (`12 / 6 / 3 m` veya `250 m`'ye kadar ayarlanabilir)** ve **`Senaryo Oynat (2 Olay)`**.
+- **Çok katmanlı ateş, kıvılcım, koyu enkaz parçacıkları, yükselen gri duman** ve geçici **zemin izi halkası** (OGRE 1 uyumlu).
+- **Sabit boyutlu entity havuzu (`max_active_fx = 6`)**, `NativeGzClient` (protobuf, subprocess'siz) ve sentezlenmiş `.wav` ses efektleri (`arcade_fire.wav`, `arcade_hit.wav`, `vfx_event.wav`).
 - **Otomatik temizlik (`active_entities=0`)** ve **`~/.local/share/bones/vfx_events.jsonl`** telemetri/FPS kaydı.
+
+### Sanal İz, Skor ve Sinematik Kapanış Kartı (HUD)
+
+![Hologram Poligon Sanal Ateşleme ve Skor HUD](docs/gui_arcade_hud.png)
+
+![Sinematik Olay Kapanış ve Yeniden Doğuş Kartı](docs/gui_arcade_cinematic.png)
 
 ---
 
@@ -98,7 +119,7 @@ Tamamen Türkçe, yerel **PySide6** masaüstü uygulaması `gui_theme.py`, `gui_
 
 ### 6.1 · Ana Kontrol
 
-Kaydırılabilir (`QScrollArea`) düzen: uçuş komutları (`ARM`, `DISARM`, `KALKIŞ`, `İNİŞ`, `EVE DÖN`, `DURAKLAT`, `DEVAM ET`, `ACİL DUR`), `OTOMATİK MOD`, basılı tutulabilen/klavye `W/A/S/D · Q/E · Space/Shift` kontrolleri, görsel işaretleme ve anlık telemetri kartları:
+Kaydırılabilir (`QScrollArea`) düzen: uçuş komutları (`ARM`, `DISARM`, `KALKIŞ`, `İNİŞ`, `EVE DÖN`, `DURAKLAT`, `DEVAM ET`, `ACİL DUR`), `OTOMATİK MOD`, basılı tutulabilen/klavye `W/A/S/D · Q/E · Space/Shift` kontrolleri, görsel işaretleme ve yenilenen **6 hücreli şarjör göstergesi (`MagazineWidget`)**:
 
 ![Ana Kontrol Paneli](docs/gui_main.png)
 
@@ -108,9 +129,9 @@ Etkileşimli hava haritası üzerinde sol tıkla nokta ekleme, **sürükle-bıra
 
 ![Rotalar ve Otomatik Mod Paneli](docs/gui_routes.png)
 
-### 6.3 · Kamera ve Sensörler (`15 FPS` + OpenCV `~5 Hz` Ayrık Akış)
+### 6.3 · Kamera, Sensörler ve Canlı Poligon Kontrol Şeridi
 
-Canlı FPV / Gimbal görüntüsü (`lazy: true` abonelik), `-30°..+60°` hareketli gimbal eğim kaydırıcısı, tek tuşla **`Oto-Kadraj`**, **`OBS-01 Takip Et` (IBVS)**, fotoğraf kaydı ve IMU / GPS / barometre / pusula / **360° Lidar** telemetrisi:
+Canlı FPV / Gimbal görüntüsü (`15 FPS`, `lazy: true`), `-30°..+60°` gimbal eğim kaydırıcısı, **`Oto-Kadraj`**, **`OBS-01 Takip Et` (IBVS)**, HUD altında kompakt **Manuel/Otomatik · Başlat/Durdur · Hedef Sayısı** kontrol şeridi, sanal iz/skor katmanı ve IMU / GPS / barometre / **360° Lidar** telemetrisi:
 
 ![Kamera ve Sensörler Paneli](docs/gui_fpv_sensors.png)
 
@@ -126,9 +147,9 @@ Canlı **İrtifa (AGL)**, **Yer Hızı**, **Batarya (%)** ve **Ortalama Motor RP
 
 ![Canlı Telemetri Grafikleri ve Görev Geçmişi](docs/gui_charts_history.png)
 
-### 6.6 · VFX, `Target_Marker`, `Ortam Işığı` ve Canlı EKF
+### 6.6 · Hologram Poligon, VFX, `Target_Marker`, `Ortam Işığı` ve Canlı EKF
 
-Bağımsız **Demo VFX Oynat**, **Tekrar Oynat**, **VFX Temizle**, **Senaryo Oynat (2 Olay)**, **`Ortam Işığı`** (`Gündüz` / `Alacakaranlık` / `Gece`), **`GPS-Denied Testi`** düğmesi, canlı **EKF** belirsizlik (`σ`) göstergesi ve **`Target_Marker` → `Hedefe Git` → `Sıfırla (Reset)`** durum makinesi:
+Üstte **Hologram Poligon & Otomatik Sinematik Döngü** (`Manuel / Otomatik`, `Otomatik Başlat / Durdur`, `Hedef Sayısı 1..8`, `Sanal Ateşleme`, `Sinematik Olay`, `Hedefleri Yenile`, `Poligonu Sıfırla`, skor/kombo/dalga/havuz FX sayaçları); altında **`Demo VFX Oynat`**, **`Tekrar Oynat`**, **`Senaryo Oynat`**, **`Ortam Işığı`** (`Gündüz / Alacakaranlık / Gece`), **`GPS-Denied Testi`**, canlı **EKF** belirsizliği (`σ`) ve **`Target_Marker`** durum makinesi:
 
 ![VFX ve Target_Marker Paneli](docs/gui_vfx_target.png)
 
@@ -229,6 +250,6 @@ Bones/
 ├── src/
 │   ├── bones_cpp/                    # C++17 rclcpp safety_monitor paketi
 │   └── bones_sim/                    # ROS 2 Python paketi (FC, EKF, VFX, modular GUI)
-├── tests/                            # pytest birim test paketi (15 test)
+├── tests/                            # pytest birim test paketi (18 test)
 └── tools/                            # Prosedürel 3D model ve doku üreticileri
 ```
