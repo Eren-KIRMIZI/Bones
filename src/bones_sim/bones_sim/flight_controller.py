@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import math
-import subprocess
+import random
 import threading
 import time
 from collections import deque
@@ -18,8 +18,20 @@ from sensor_msgs.msg import Imu, JointState, LaserScan, NavSatFix
 from std_msgs.msg import Bool, String
 
 from bones_sim import config
+from bones_sim.gz_native import NativeGzClient
 from bones_sim.munitions import MunitionState
+from bones_sim.safety_logic import evaluate_sensor_health, validate_command
 from bones_sim.state_estimator import EkfStateEstimator
+from bones_sim.waypoint_arrival import resolve_bones_sdf_path
+
+try:
+    from bones_interfaces.msg import FlightCommand as TypedFlightCommand
+    from bones_interfaces.msg import SafetyStatus as TypedSafetyStatus
+    HAS_BONES_INTERFACES = True
+except Exception:
+    TypedFlightCommand = None
+    TypedSafetyStatus = None
+    HAS_BONES_INTERFACES = False
 
 
 def _quat_to_euler(qx: float, qy: float, qz: float, qw: float) -> tuple[float, float, float]:
@@ -69,6 +81,12 @@ class BonesFlightController(Node):
         self.create_subscription(String, "/bones/cmd", self._on_cmd, 20)
         self.create_subscription(Twist, "/bones/manual_vel", self._on_manual_vel, 20)
         self.create_subscription(String, "/bones/mission_state", self._on_mission_state, 10)
+        if HAS_BONES_INTERFACES and TypedFlightCommand is not None:
+            self.create_subscription(TypedFlightCommand, "/bones/cmd_typed", self._on_cmd_typed, 20)
+        if HAS_BONES_INTERFACES and TypedSafetyStatus is not None:
+            self.create_subscription(TypedSafetyStatus, "/bones/cpp_safety_status", self._on_cpp_safety_typed, 10)
+        else:
+            self.create_subscription(String, "/bones/cpp_safety_monitor", self._on_cpp_safety_json, 10)
 
         # Vehicle state
         self.armed = False
@@ -131,6 +149,25 @@ class BonesFlightController(Node):
         # Live 9-state EKF state estimator (IMU + GPS + Barometer + GPS-denied optical flow)
         self.ekf = EkfStateEstimator(initial_pos=(0.0, 0.0, config.GROUND_REST_Z))
         self.gps_denied_sim = False
+        self.use_ekf_control = False
+        self._rng = random.Random(2026)
+        self._state_lock = threading.Lock()
+        self.gz_client = NativeGzClient(world_name=config.WORLD_NAME)
+
+        # Sensor freshness & C++ safety monitor enforcement state
+        self.last_imu_time = 0.0
+        self.last_cpp_safety_time = 0.0
+        self.cpp_safety: dict = {
+            "level": "UNKNOWN",
+            "reason": "WAITING",
+            "geofence_ok": True,
+            "alt_ok": True,
+            "lidar_ok": True,
+            "imu_vib_rms": 0.0,
+            "lidar_min_m": 99.0,
+        }
+        self._last_cpp_alert_ts = 0.0
+        self._last_stale_alert_ts = 0.0
 
         # Ensure motors start cleanly disabled on boot
         self._set_enable(False)
@@ -168,6 +205,72 @@ class BonesFlightController(Node):
         g = msg.angular_velocity
         self.imu_acc = [a.x, a.y, a.z]
         self.imu_gyro = [g.x, g.y, g.z]
+        self.last_imu_time = time.monotonic()
+
+    def _on_cmd_typed(self, msg) -> None:
+        payload = {"action": msg.action, "x": float(msg.x), "y": float(msg.y), "z": float(msg.z), "yaw": float(msg.yaw)}
+        if msg.payload_json:
+            try:
+                extra = json.loads(msg.payload_json)
+                if isinstance(extra, dict):
+                    payload.update(extra)
+            except Exception:
+                pass
+        s = String()
+        s.data = json.dumps(payload)
+        self._on_cmd(s)
+
+    def _apply_cpp_safety(self, info: dict) -> None:
+        self.last_cpp_safety_time = time.monotonic()
+        self.cpp_safety = info
+        level = str(info.get("level", "OK")).upper()
+        reason = str(info.get("reason", "NOMINAL"))
+        now = time.monotonic()
+        if level == "CRITICAL" and self.armed and self.mode not in ("EMERGENCY_STOP", "LANDING"):
+            if (now - self._last_cpp_alert_ts) >= 2.0:
+                self._last_cpp_alert_ts = now
+                self._emit_alert("KRİTİK", f"C++ Safety Monitor: {reason} — güvenli askıya alma / fren")
+            if reason in ("GEOFENCE_BREACH", "ALTITUDE_LIMIT") and self.mode != "RTH":
+                self.goto_target = (config.HOME_POS[0], config.HOME_POS[1], config.PAD_TOP_Z + 4.0, 0.40)
+                self.mode = "RTH"
+            elif reason == "IMU_VIBRATION_CRITICAL":
+                self.mode = "LANDING"
+                self.goto_target = None
+        elif level == "WARN" and self.armed and (now - self._last_cpp_alert_ts) >= 4.0:
+            self._last_cpp_alert_ts = now
+            self._emit_alert("UYARI", f"C++ Safety Monitor uyarısı: {reason}")
+
+    def _on_cpp_safety_typed(self, msg) -> None:
+        self._apply_cpp_safety({
+            "source": msg.source,
+            "level": msg.level,
+            "reason": msg.reason,
+            "odom_seen": bool(msg.odom_seen),
+            "geofence_ok": bool(msg.geofence_ok),
+            "alt_ok": bool(msg.alt_ok),
+            "lidar_ok": bool(msg.lidar_ok),
+            "horiz_speed_ms": round(float(msg.horiz_speed_ms), 2),
+            "vert_speed_ms": round(float(msg.vert_speed_ms), 2),
+            "imu_vib_rms": round(float(msg.imu_vib_rms), 3),
+            "lidar_min_m": round(float(msg.lidar_min_m), 2),
+        })
+
+    def _on_cpp_safety_json(self, msg: String) -> None:
+        try:
+            self._apply_cpp_safety(json.loads(msg.data))
+        except Exception:
+            pass
+
+    def _ctrl_pos(self) -> tuple[float, float, float]:
+        """Return EKF estimated position when GPS-denied / EKF control mode is active."""
+        if self.gps_denied_sim or self.use_ekf_control:
+            return self.ekf.snapshot().pos
+        return (self.pos[0], self.pos[1], self.pos[2])
+
+    def _ctrl_vel(self) -> tuple[float, float, float]:
+        if self.gps_denied_sim or self.use_ekf_control:
+            return self.ekf.snapshot().vel
+        return (self.vel[0], self.vel[1], self.vel[2])
 
     def _on_navsat(self, msg: NavSatFix) -> None:
         self.navsat = {
@@ -293,6 +396,16 @@ class BonesFlightController(Node):
         except Exception:
             return
         action = str(data.get("action", "")).upper()
+        ok_cmd, reason_cmd = validate_command(
+            action,
+            self.mode,
+            self.battery_pct,
+            self.pos[2] - config.GROUND_REST_Z,
+            str(self.cpp_safety.get("level", "OK")),
+        )
+        if not ok_cmd:
+            self._emit_alert("UYARI", reason_cmd)
+            return
 
         if action == "ARM":
             if self.battery_pct < 5.0:
@@ -365,9 +478,13 @@ class BonesFlightController(Node):
             enabled = bool(data.get("enabled", not self.gps_denied_sim))
             self.gps_denied_sim = enabled
             if enabled:
-                self._emit_alert("UYARI", "GPS-Denied modu aktif — EKF barometre + optik akış ile devam ediyor")
+                self._emit_alert("UYARI", "GPS-Denied modu aktif — kontrol döngüsü EKF (baro + optik akış) kullanıyor")
             else:
                 self._emit_alert("BİLGİ", "GPS sinyali geri geldi — EKF tam füzyon modunda")
+        elif action == "SET_EKF_CONTROL":
+            self.use_ekf_control = bool(data.get("enabled", not self.use_ekf_control))
+            state_lbl = "EKF kestirimi" if self.use_ekf_control else "ham odometri"
+            self._emit_alert("BİLGİ", f"Kontrol kaynağı değiştirildi → {state_lbl}")
         elif action == "GOTO":
             if not self.armed:
                 self.armed = True
@@ -417,7 +534,7 @@ class BonesFlightController(Node):
             now = time.monotonic()
             if not self.munitions.fire(now, target):
                 if self.munitions.ammo <= 0:
-                    self._emit_alert("HATA", "Mühimmat bitti — DOLDUR ile tamir et")
+                    self._emit_alert("HATA", "Mühimmat bitti — DOLDUR ile yenile")
                 elif self.munitions.reload_until > now:
                     self._emit_alert("BİLGİ", "Mühimmat dolum devam ediyor")
                 else:
@@ -455,7 +572,7 @@ class BonesFlightController(Node):
             if not self.armed:
                 self.armed = True
                 self._set_enable(True)
-            self.goto_target = target_world
+            self.goto_target = (tx, ty, tz, None)
             if not self.munitions.start_kamikaze(now, target_world):
                 self._emit_alert("UYARI", "KAMIKAZE hedefi geçersiz")
                 return
@@ -487,60 +604,27 @@ class BonesFlightController(Node):
         threading.Thread(target=self._detonate_async, args=(target,), daemon=True).start()
 
     def _detonate_async(self, target: tuple) -> None:
-        # Explosion effect (red sphere growing) at detonation point
-        exp_name = "explosion_fx"
+        exp_name = f"explosion_fx_{int(time.monotonic() * 10)}"
         exp_sdf = '<sdf version="1.11"><model name="explosion"><static>true</static><link name="l"><visual name="v"><geometry><sphere><radius>1.5</radius></sphere></geometry><material><ambient>1 0.3 0 0.7</ambient><diffuse>1 0.3 0 0.7</diffuse><emissive>1 0.5 0 1</emissive></material></visual></link></model></sdf>'
         self._gz_spawn(exp_name, exp_sdf, target[0], target[1], target[2])
         time.sleep(2.0)
         self._gz_remove(exp_name)
-        # Respawn drone at home (PAD-01)
         self._gz_remove("Bones")
         time.sleep(0.5)
-        try:
-            subprocess.run(
-                ["gz", "service", "-s", "/world/bones_base/create",
-                 "--reqtype", "gz.msgs.EntityFactory",
-                 "--reptype", "gz.msgs.Boolean",
-                 "--timeout", "3000",
-                 "--req", 'sdf_filename: "models/Bones/bones.sdf", name: "Bones", pose: {position: {x: 0.0, y: 0.0, z: 0.36}}'],
-                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=4,
-            )
-        except Exception:
-            pass
-        # Reset flight controller state to home
-        self.pos = [0.0, 0.0, config.GROUND_REST_Z]
-        self.vel = [0.0, 0.0, 0.0]
-        self.armed = False
-        self.mode = "DISARMED"
+        self.gz_client.spawn_file("Bones", resolve_bones_sdf_path(), 0.0, 0.0, 0.36, yaw=0.45)
+        with self._state_lock:
+            self.pos = [0.0, 0.0, config.GROUND_REST_Z]
+            self.vel = [0.0, 0.0, 0.0]
+            self.armed = False
+            self.mode = "DISARMED"
 
     def _gz_spawn(self, name: str, sdf: str, x: float, y: float, z: float) -> None:
-        """Spawn a Gazebo Sim entity (best-effort, non-blocking)."""
-        try:
-            req = f'sdf: "{sdf}", name: "{name}", pose: {{position: {{x: {x}, y: {y}, z: {z}}}}}'
-            subprocess.run(
-                ["gz", "service", "-s", "/world/bones_base/create",
-                 "--reqtype", "gz.msgs.EntityFactory",
-                 "--reptype", "gz.msgs.Boolean",
-                 "--timeout", "2000",
-                 "--req", req],
-                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3,
-            )
-        except Exception:
-            pass
+        """Spawn a Gazebo Sim entity via NativeGzClient (protobuf, no subprocess quote issues)."""
+        self.gz_client.spawn_sdf(name, sdf, x, y, z, timeout_s=2.0)
 
     def _gz_remove(self, name: str) -> None:
-        """Remove a Gazebo Sim entity (best-effort, non-blocking)."""
-        try:
-            subprocess.run(
-                ["gz", "service", "-s", "/world/bones_base/remove",
-                 "--reqtype", "gz.msgs.Entity",
-                 "--reptype", "gz.msgs.Boolean",
-                 "--timeout", "2000",
-                 "--req", f'name: "{name}"'],
-                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3,
-            )
-        except Exception:
-            pass
+        """Remove a Gazebo Sim entity via NativeGzClient."""
+        self.gz_client.remove_model(name, timeout_s=2.0)
 
     def _spawn_tracer_async(self, name: str, sdf: str, target: tuple) -> None:
         self._gz_spawn(name, sdf, target[0], target[1], target[2])
@@ -678,12 +762,12 @@ class BonesFlightController(Node):
         return _clamp(wx, -3.5, 3.5), _clamp(wy, -3.5, 3.5)
 
     def _alt_pid(self, target_z: float, dt: float, vmax: float = 1.6) -> float:
-        """Stable PID altitude controller with anti-windup and velocity damping."""
-        err = target_z - self.pos[2]
-        # Gazebo's velocity controller compensates gravity, so a well-damped PD
-        # loop holds altitude without integral windup / slow limit cycles.
+        """Stable PD altitude controller reading EKF estimate when GPS-denied / EKF control is active."""
+        pz = self._ctrl_pos()[2]
+        vz = self._ctrl_vel()[2]
+        err = target_z - pz
         self._alt_int = 0.0
-        out = 1.55 * err - 0.55 * self.vel[2]
+        out = 1.55 * err - 0.55 * vz
         return _clamp(out, -vmax, vmax)
 
     def _slew_cmd(self, tx: float, ty: float, tz: float, tw: float, dt: float) -> Twist:
@@ -724,11 +808,27 @@ class BonesFlightController(Node):
             awy = (sy * cp) * ax + (sy * sp * sr + cy * cr) * ay + (sy * sp * cr - cy * sr) * az
             awz = (-sp) * ax + (cp * sr) * ay + (cp * cr) * az - 9.80665
             self.ekf.predict((awx, awy, awz), dt)
-            self.ekf.update_baro(self.pos[2])
+            # Feed noisy virtual sensor measurements so GPS-Denied realistically grows uncertainty
+            baro_meas = self.pos[2] + self._rng.gauss(0.0, 0.08)
+            self.ekf.update_baro(baro_meas)
             if not self.gps_denied_sim:
-                self.ekf.update_gps((self.pos[0], self.pos[1], self.pos[2]))
+                self.ekf.update_gps((
+                    self.pos[0] + self._rng.gauss(0.0, 0.14),
+                    self.pos[1] + self._rng.gauss(0.0, 0.14),
+                    self.pos[2] + self._rng.gauss(0.0, 0.18),
+                ))
             else:
-                self.ekf.update_optical_flow(self.vel[0], self.vel[1])
+                self.ekf.update_optical_flow(
+                    self.vel[0] + self._rng.gauss(0.0, 0.05),
+                    self.vel[1] + self._rng.gauss(0.0, 0.05),
+                )
+
+        health = evaluate_sensor_health(
+            now, self.last_odom_time, self.last_imu_time, self.lidar_stamp, self.last_cpp_safety_time
+        )
+        if self.armed and self.sim_connected and health.stale_sensors and (now - self._last_stale_alert_ts) >= 5.0:
+            self._last_stale_alert_ts = now
+            self._emit_alert("UYARI", f"Eski sensör verisi algılandı: {', '.join(health.stale_sensors)}")
 
         if self.munitions.complete_reload(now):
             self._emit_alert("BİLGİ", "Mühimmat yeniden dolduruldu")
@@ -998,7 +1098,16 @@ class BonesFlightController(Node):
             "ekf": {
                 **self.ekf.snapshot().__dict__,
                 "gps_denied_sim": self.gps_denied_sim,
+                "control_source": "EKF" if (self.gps_denied_sim or self.use_ekf_control) else "ODOM",
             },
+            "cpp_safety": self.cpp_safety,
+            "health": evaluate_sensor_health(
+                time.monotonic(),
+                self.last_odom_time,
+                self.last_imu_time,
+                self.lidar_stamp,
+                self.last_cpp_safety_time,
+            ).to_dict(),
             "wind": self.wind,
             "motors_rpm": rpms,
             "flight_seconds": round(self.flight_seconds, 1),

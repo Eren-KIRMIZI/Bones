@@ -1,0 +1,12 @@
+builtin_interfaces/Time stamp
+string source
+string level
+bool odom_seen
+bool geofence_ok
+bool alt_ok
+bool lidar_ok
+float32 horiz_speed_ms
+float32 vert_speed_ms
+float32 imu_vib_rms
+float32 lidar_min_m
+string reason

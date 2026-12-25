@@ -1934,8 +1934,14 @@ img{{width:100%;border-radius:2px}}figcaption{{font-size:11px;color:#9ea6b0;marg
             emode = str(ekf.get("mode", "FUSED_GPS"))
             estd = float(ekf.get("pos_std_m", 0.0))
             out_s = float(ekf.get("gps_outage_s", 0.0))
+            csrc = str(ekf.get("control_source", "ODOM"))
+            cpp = t.get("cpp_safety") or {}
+            clvl = str(cpp.get("level", "WAIT"))
+            hlth = t.get("health") or {}
+            stale = hlth.get("stale") or []
+            stale_txt = f"  ·  ESKİ: {','.join(stale)}" if stale else ""
             self.lbl_ekf_status.setText(
-                f"EKF: {emode}  ·  σ={estd:.2f} m  ·  Kesinti: {out_s:.1f}s"
+                f"EKF: {emode} [{csrc}]  ·  σ={estd:.2f} m  ·  Kesinti: {out_s:.1f}s  ·  C++: {clvl}{stale_txt}"
             )
 
         msn = t.get("mission", {}) or {}
@@ -1996,7 +2002,7 @@ img{{width:100%;border-radius:2px}}figcaption{{font-size:11px;color:#9ea6b0;marg
         km_state = str(mun.get("kamikaze_state", "IDLE"))
         if km_state == "FLYING":
             self.lbl_kamikaze.setText(
-                f"KAMIKAZE: HEDEYE GİDİYOR ({float(mun.get('kamikaze_elapsed_s', 0.0)):.1f}s)"
+                f"KAMIKAZE: HEDEFE GİDİYOR ({float(mun.get('kamikaze_elapsed_s', 0.0)):.1f}s)"
             )
         elif km_state == "DETONATED":
             self.lbl_kamikaze.setText("KAMIKAZE: PATLATTI")

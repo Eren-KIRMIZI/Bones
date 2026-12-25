@@ -4,11 +4,12 @@
   <name>bones_sim</name>
   <version>1.0.0</version>
   <description>Bones autonomous UAV simulation stack: flight controller, mission manager, standalone VFX controller, Gazebo bridge, and Ground Control Station server.</description>
-  <maintainer email="dev@bones-systems.local">Bones Systems</maintainer>
-  <license>Proprietary</license>
+  <maintainer email="erencoding94@gmail.com">Eren KIRMIZI</maintainer>
+  <license>MIT</license>
 
   <buildtool_depend>ament_python</buildtool_depend>
 
+  <exec_depend>bones_interfaces</exec_depend>
   <exec_depend>rclpy</exec_depend>
   <exec_depend>std_msgs</exec_depend>
   <exec_depend>std_srvs</exec_depend>

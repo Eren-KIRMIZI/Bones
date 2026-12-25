@@ -175,14 +175,16 @@ flowchart LR
 
 ### Öne Çıkan Modüller
 
-- **Canlı EKF (`state_estimator.py` + `flight_controller.py`):** 9 boyutlu (`p, v, b_a`) Joseph-formlu Kalman filtresi; IMU, GPS, barometre ve **`GPS-Denied`** modunda optik akış füzyonu + `Mahalanobis` aykırı değer reddi.
-- **C++17 `rclcpp` Güvenlik Monitörü (`src/bones_cpp/src/safety_monitor.cpp`):** `/bones/odometry`, `/bones/imu`, `/bones/scan` dinleyip 10 Hz hızda `/bones/cpp_safety_monitor` konusuna titreşim RMS, hız, geofence ve engel uyarısı yayınlar.
-- **Native `gz.transport` (`gz_native.py`):** Subprocess açmadan doğrudan `gz-transport15` / `gz-msgs12` servisleriyle varlık spawn/remove ve canlı ışıklandırma değişimi.
+- **Canlı EKF & Kontrol Kaynağı (`state_estimator.py` + `flight_controller.py`):** 9 boyutlu (`p, v, b_a`) Joseph-formlu Kalman filtresi; gürültülü IMU, GPS, barometre ve **`GPS-Denied`** modunda optik akış füzyonu + `Mahalanobis` aykırı değer reddi. `GPS-Denied` veya `SET_EKF_CONTROL` aktifken PID/irtifa döngüsü doğrudan **EKF kestirimi** ile uçar.
+- **Merkezi Doğrulama & Stale-Data Watchdog (`safety_logic.py`):** Tüm uçuş komutları ve mod geçişleri `validate_command()` / `ALLOWED_MODE_TRANSITIONS` tablosundan geçer; `ODOM`, `IMU`, `LIDAR` ve `C++ Safety Monitor` tazelik zaman aşımları canlı izlenir.
+- **Özel ROS 2 Arayüz Paketi (`src/bones_interfaces`):** Tip güvenli `SafetyStatus.msg` ve `FlightCommand.msg` mesajları.
+- **C++17 `rclcpp` Güvenlik Monitörü (`src/bones_cpp`):** `safety_rules.hpp` saf mantık katmanı + `safety_monitor.cpp` (10 Hz `/bones/cpp_safety_status` typed + `/bones/cpp_safety_monitor` JSON) + C++ birim testi (`test_safety_rules.cpp`). `flight_controller.py` bu uyarıları aktif olarak dinler ve `CRITICAL` ihlallerde (geofence/irtifa/titreşim) fren/RTH/iniş uygular.
+- **Native `gz.transport` (`gz_native.py`):** `flight_controller.py`, `vfx_player.py`, `arcade_range.py` ve `waypoint_arrival.py` artık `subprocess` çağırmadan doğrudan `gz-transport15` / `gz-msgs12` protobuf servisleriyle haberleşir.
 - **`tf2` Dönüşüm Yayıncısı (`tf_broadcaster.py`):** `world → odom → base_link → lidar_link / front_camera_link / gimbal_link`.
 - **A\* Rota Planlayıcı (`path_planner.py`):** Engel haritası üzerinde 8-komşulu A\* ve `string-pulling` yumuşatma.
 - **Modüler Bilgisayarlı Görü (`vision.py`):** `OBS-01`, `PAD-H`, `MARK` ve MultiCam taktik hedef tespiti (ekran hızından ayrık `~5 Hz` çalışma).
 - **MCAP Kayıt & Gözlemlenebilirlik:** `scripts/record_bag.sh` (Foxglove / PlotJuggler uyumlu `.mcap` bag), `config/foxglove_layout.json`, `config/plotjuggler_layout.xml`.
-- **Docker & CI:** `Dockerfile`, `docker-compose.yml` ve `.github/workflows/ci.yml` (`py_compile`, `bash -n`, `pytest-cov` ile tüm `tests/` paketi).
+- **Docker, Lisans & İki Aşamalı CI:** MIT [LICENSE](LICENSE), `--build-arg ROS_DISTRO=jazzy|lyrical` destekli `Dockerfile`, ve `.github/workflows/ci.yml` (`python-tests`: `py_compile`, `bash -n`, `pytest-cov` + 12 tohumlu Monte Carlo EKF; `ros2-build-and-cpp`: `osrf/ros:jazzy-desktop` üzerinde `colcon build` ve `colcon test --packages-select bones_cpp`).
 
 ---
 
@@ -207,10 +209,13 @@ docker compose up --build
 ### Derleme ve Doğrulama
 
 ```bash
-# ROS 2 paketlerini derle (Python + C++17 rclcpp)
-colcon build --symlink-install --packages-select bones_cpp bones_sim
+# ROS 2 paketlerini derle (arayüzler + C++17 rclcpp + Python)
+colcon build --symlink-install --packages-select bones_interfaces bones_cpp bones_sim
 
-# Tüm birim testler (A*, OpenCV, mühimmat, VFX, varış, EKF & GPS-denied)
+# C++ güvenlik kuralları birim testi
+colcon test --packages-select bones_cpp && colcon test-result --verbose
+
+# Tüm Python birim testleri (A*, OpenCV, mühimmat, VFX, arcade, safety_logic, EKF Monte Carlo)
 pytest -v tests/
 
 # Uçtan uca canlı Gazebo + Lidar + Rüzgar + Çoklu Tur + Düşük Batarya testi
@@ -248,8 +253,9 @@ Bones/
 │   ├── record_bag.sh                 # MCAP bag kaydedici
 │   └── test_integration.py           # Canlı Gazebo entegrasyon testi
 ├── src/
-│   ├── bones_cpp/                    # C++17 rclcpp safety_monitor paketi
-│   └── bones_sim/                    # ROS 2 Python paketi (FC, EKF, VFX, modular GUI)
-├── tests/                            # pytest birim test paketi (18 test)
+│   ├── bones_interfaces/             # Tip güvenli ROS 2 msg (SafetyStatus, FlightCommand)
+│   ├── bones_cpp/                    # C++17 rclcpp safety_monitor + safety_rules testi
+│   └── bones_sim/                    # ROS 2 Python paketi (FC, EKF, safety_logic, VFX, GUI)
+├── tests/                            # pytest + Monte Carlo EKF test paketi (22 test)
 └── tools/                            # Prosedürel 3D model ve doku üreticileri
 ```

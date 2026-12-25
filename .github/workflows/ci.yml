@@ -7,7 +7,7 @@ on:
     branches: [ main ]
 
 jobs:
-  check:
+  python-tests:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -18,7 +18,26 @@ jobs:
         run: pip install --quiet numpy opencv-python-headless pytest pytest-cov
       - name: Syntax check Python modules
         run: python3 -m py_compile src/bones_sim/bones_sim/*.py tools/*.py scripts/test_integration.py tests/*.py
-      - name: Validate shell launcher
-        run: bash -n scripts/start.sh
-      - name: Run full unit test suite with coverage
+      - name: Validate shell scripts
+        run: bash -n scripts/start.sh && bash -n scripts/record_bag.sh
+      - name: Run full unit & Monte Carlo EKF test suite with coverage
         run: pytest -v --cov=src/bones_sim/bones_sim --cov-report=term-missing tests/
+
+  ros2-build-and-cpp:
+    runs-on: ubuntu-latest
+    container:
+      image: osrf/ros:jazzy-desktop
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build bones_interfaces, bones_cpp, and bones_sim
+        shell: bash
+        run: |
+          source /opt/ros/jazzy/setup.bash
+          colcon build --packages-select bones_interfaces bones_cpp bones_sim --event-handlers console_direct+
+      - name: Run C++ safety_rules unit tests
+        shell: bash
+        run: |
+          source /opt/ros/jazzy/setup.bash
+          source install/setup.bash
+          colcon test --packages-select bones_cpp --event-handlers console_direct+
+          colcon test-result --verbose
